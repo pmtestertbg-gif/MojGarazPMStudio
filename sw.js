@@ -1,6 +1,6 @@
 /* Service worker – MÓJ GARAŻ: działanie offline po pierwszym otwarciu.
    Przy każdej zmianie plików zwiększ VERSION, aby telefony pobrały nową wersję. */
-const VERSION = 'moj-garaz-v1.2.0';
+const VERSION = 'moj-garaz-v1.3.0';
 const FILES = [
   './', './index.html', './manifest.webmanifest', './css/style.css',
   './js/app.js', './js/fonts.js', './js/logo.js',

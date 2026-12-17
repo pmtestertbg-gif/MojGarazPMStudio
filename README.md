@@ -13,6 +13,7 @@ Działa **w 100% offline**, bez kont, serwerów i abonamentów. Autor: **PM MIKE
 - **Historia napraw** – 22 kategorie, części, producent, nr katalogowy, ilość, cena, robocizna, łączny koszt, garaż/warsztat, opis, zdjęcia i faktury (PDF/zdjęcie).
 - **Przypomnienia** – interwały km i/lub miesięcy ustawiane dla każdego auta, ręczne terminy, statusy *OK / zbliża się termin / po terminie*.
 - **Pulpit** i **analiza kosztów** – wykresy wg kategorii, miesięcy, lat, części vs robocizna, porównanie pojazdów.
+- **Terminy formalne** – badanie techniczne, OC, AC/Assistance, legalizacja butli LPG i własne terminy; odliczanie dni na pulpicie, ostrzeżenia, odnawianie z historią okresów i kosztów.
 - **Prognoza wymian** – na podstawie średniego przebiegu (km/mies.) aplikacja przewiduje, kiedy auto osiągnie przebieg kolejnej wymiany.
 - **Import historii z Excela/CSV** – automatyczne rozpoznawanie kolumn, podgląd, pomijanie duplikatów, cofnięcie importu; gotowy szablon XLSX.
 - **Wyszukiwanie i filtry** – część, kategoria, data, przebieg, miejsce.

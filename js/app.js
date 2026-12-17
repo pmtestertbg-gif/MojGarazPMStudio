@@ -3,7 +3,7 @@
    Dane: IndexedDB (offline, trwale w przeglądarce)
    ========================================================= */
 'use strict';
-const APP_VERSION = '1.2.0';
+const APP_VERSION = '1.3.0';
 const DB_NAME = 'mojGarazDB';
 const DB_VERSION = 1;          // zwiększ przy zmianie schematu (onupgradeneeded)
 const BACKUP_SCHEMA = 1;
@@ -229,7 +229,84 @@ function leftText(i){
 function remindersCount(){
   let overdue = 0, soon = 0;
   state.reminders.forEach(r => { if (!getV(r.vehicleId)) return; const s = reminderInfo(r).status; if (s==='overdue') overdue++; else if (s==='soon') soon++; });
+  allDocs().forEach(x => { if (x.i.status === 'overdue') overdue++; else if (x.i.status === 'soon') soon++; });
   return {overdue, soon};
+}
+
+/* ---------- Terminy formalne (przegląd, OC/AC, legalizacja LPG, inne) ---------- */
+const DOC_TYPES = {
+  przeglad: { name:'Badanie techniczne', abbr:'BT', color:'#0ea5e9', months:12, warn:30, numLabel:'Nr zaświadczenia / wpis w dowodzie', compLabel:'Stacja kontroli pojazdów' },
+  oc:       { name:'Ubezpieczenie OC', abbr:'OC', color:'#22c55e', months:12, warn:30, numLabel:'Nr polisy', compLabel:'Ubezpieczyciel' },
+  ac:       { name:'Ubezpieczenie AC / Assistance', abbr:'AC', color:'#14b8a6', months:12, warn:30, numLabel:'Nr polisy', compLabel:'Ubezpieczyciel' },
+  lpg:      { name:'Legalizacja butli LPG', abbr:'LPG', color:'#f59e0b', months:120, warn:90, numLabel:'Nr fabryczny butli', compLabel:'Producent butli / instalacji' },
+  inne:     { name:'Inny termin', abbr:'TM', color:'#94a3b8', months:12, warn:30, numLabel:'Numer / identyfikator', compLabel:'Firma / instytucja' },
+};
+const docType = d => DOC_TYPES[d.type] || DOC_TYPES.inne;
+function docInfo(d){
+  const daysLeft = d.validUntil ? daysBetween(todayISO(), d.validUntil) : null;
+  const warn = d.warnDays ?? docType(d).warn;
+  const status = daysLeft == null ? 'none' : daysLeft < 0 ? 'overdue' : daysLeft <= warn ? 'soon' : 'ok';
+  return { daysLeft, status };
+}
+const allDocs = (vid) => state.vehicles.filter(v => !vid || v.id === vid).flatMap(v => (v.docs || []).map(d => ({ v, d, i: docInfo(d) }))).sort((a, b) => (a.i.daysLeft ?? 1e9) - (b.i.daysLeft ?? 1e9));
+function countdown(days){
+  if (days == null) return { big:'—', unit:'', txt:'' };
+  const a = Math.abs(days);
+  const big = a < 100 ? a : a < 730 ? Math.round(a / 30.44) : Math.floor(a / 365.25);
+  const unit = a < 100 ? plural(a,'dzień','dni','dni') : a < 730 ? 'mies.' : plural(big,'rok','lata','lat');
+  return { big: days === 0 ? 'dziś' : (days < 0 ? '−' : '') + big, unit: days === 0 ? '' : unit, txt: days === 0 ? 'upływa dziś' : days > 0 ? `za ${big} ${unit}` : `${big} ${unit} po terminie` };
+}
+const DOC_STATUS_TXT = { ok:'Ważne', soon:'Wkrótce upływa', overdue:'Wygasło', none:'Brak daty' };
+const docStatusHTML = s => `<span class="status ${s}">${ic(s==='ok'?'check':'alert')}${DOC_STATUS_TXT[s]}</span>`;
+function docCard(x, showVehicle){
+  const {v, d, i} = x; const t = docType(d); const c = countdown(i.daysLeft);
+  return `<div class="dcard ${i.status}">
+    <div class="dtop"><div class="cat-ico" style="background:${t.color}">${t.abbr}</div><div class="dname"><b>${esc(d.name || t.name)}</b><small>${showVehicle ? esc(vName(v)) + (v.plate ? ' · ' + esc(v.plate) : '') : esc(t.name)}</small></div>${docStatusHTML(i.status)}</div>
+    <div class="dcount"><span class="big">${c.big}</span><span class="unit">${c.unit}</span><span class="when">${i.daysLeft == null ? '' : i.daysLeft < 0 ? 'po terminie' : i.daysLeft === 0 ? '' : 'do końca'}<br>ważne do <b>${fmtDate(d.validUntil)}</b></span></div>
+    ${d.number || d.company || d.cost ? `<div class="small muted">${[d.company, d.number ? 'nr ' + d.number : '', d.cost ? fmtPLN(d.cost) : ''].filter(Boolean).map(esc).join(' · ')}</div>` : ''}
+    ${d.notes ? `<div class="small faint">${esc(d.notes)}</div>` : ''}
+    <div class="acts"><button class="btn sm" data-action="renew-doc" data-vehicle="${v.id}" data-id="${d.id}">${ic('check')}Odnów</button><button class="btn sm icon" data-action="edit-doc" data-vehicle="${v.id}" data-id="${d.id}" aria-label="Edytuj">${ic('edit')}</button><button class="btn sm icon danger" data-action="del-doc" data-vehicle="${v.id}" data-id="${d.id}" aria-label="Usuń">${ic('trash')}</button>${(d.history||[]).length ? `<span class="faint small" style="margin-left:auto">historia: ${d.history.length}</span>` : ''}</div>
+  </div>`;
+}
+function docForm(vehicleId, d, {renew=false, type} = {}){
+  if (!state.vehicles.length) { toast('Najpierw dodaj pojazd.', 'warn'); return; }
+  const isNew = !d; const prev = d;
+  const v = getV(vehicleId) || state.vehicles[0];
+  const t0 = DOC_TYPES[type || d?.type] || DOC_TYPES.przeglad;
+  d = d ? {...d} : { type: type || 'przeglad', name:'', validUntil:'', warnDays: t0.warn };
+  if (renew) { d.validUntil = d.validUntil ? addMonths(d.validUntil, docType(d).months) : ''; d.number = ''; d.cost = null; }
+  const m = openModal({ title: renew ? `Odnowienie: ${esc(d.name || docType(d).name)}` : isNew ? 'Nowy termin formalny' : 'Edycja terminu', wide:true,
+    body:`<form id="df" class="form-grid" novalidate>
+      ${fSelect('vehicleId','Pojazd', vehicleOptions(false), v.id, {req:true})}
+      ${fSelect('type','Rodzaj', Object.entries(DOC_TYPES).map(([k, t]) => ({value:k, label:t.name})), d.type, {req:true})}
+      ${fText('name','Nazwa (opcjonalnie)', d.name, {ph: docType(d).name})}
+      ${fDate('validUntil','Ważne do', d.validUntil, {req:true, hint: renew ? 'Zaproponowano datę po przedłużeniu – popraw, jeśli trzeba.' : ''})}
+      ${fText('number', docType(d).numLabel, d.number)}${fText('company', docType(d).compLabel, d.company, {list:'dlComp'})}
+      ${fText('cost','Koszt [zł]', numStr(d.cost), {mode:'decimal', ph:'0,00'})}${fText('warnDays','Ostrzegaj ile dni wcześniej', d.warnDays ?? docType(d).warn, {mode:'numeric'})}
+      ${fArea('notes','Uwagi', d.notes, {ph:'np. zakres polisy, uwagi diagnosty, termin raty…'})}
+      ${renew && prev?.validUntil ? `<div class="full hint">Poprzedni okres (do ${fmtDate(prev.validUntil)}) zostanie zapisany w historii tego terminu.</div>` : ''}
+      ${(d.history||[]).length && !renew ? `<div class="full"><div class="small muted" style="margin-bottom:6px">Historia</div><table class="tbl"><thead><tr><th>Ważne do</th><th>Numer</th><th>Firma</th><th class="num">Koszt</th></tr></thead><tbody>${[...d.history].reverse().map(h => `<tr><td>${fmtDate(h.validUntil)}</td><td>${esc(h.number||'—')}</td><td>${esc(h.company||'—')}</td><td class="num">${h.cost?fmtPLN(h.cost):'—'}</td></tr>`).join('')}</tbody></table></div>` : ''}
+      <datalist id="dlComp">${[...new Set(state.vehicles.flatMap(x => (x.docs||[]).map(y => y.company)).filter(Boolean))].map(x => `<option value="${esc(x)}">`).join('')}</datalist>
+    </form>`,
+    foot:`<button class="btn" data-cancel>Anuluj</button><button class="btn primary" id="dSave">${ic('check')}${renew ? 'Zapisz odnowienie' : 'Zapisz'}</button>`,
+    onMount(el){
+      wireDates(el); const form = $('#df', el); const F = n => form.querySelector(`[name="${n}"]`);
+      F('type').onchange = () => { const t = DOC_TYPES[F('type').value]; F('name').placeholder = t.name; F('number').closest('.field').querySelector('label').textContent = t.numLabel; F('company').closest('.field').querySelector('label').textContent = t.compLabel; F('warnDays').value = t.warn; };
+      $('#dSave', el).onclick = async () => {
+        const f = formData(form); const errs = {};
+        const vu = parseDatePL(f.validUntil); if (!vu) errs.validUntil = 'Podaj datę DD.MM.RRRR.';
+        const cost = parseNum(f.cost); if (f.cost && (isNaN(cost) || cost < 0)) errs.cost = 'Nieprawidłowa kwota.';
+        const wd = parseNum(f.warnDays); if (f.warnDays && (isNaN(wd) || wd < 0)) errs.warnDays = 'Nieprawidłowa liczba.';
+        if (renew && vu && prev?.validUntil && vu <= prev.validUntil) errs.validUntil = 'Nowa data musi być późniejsza niż poprzednia.';
+        if (!showErrors(form, errs)) return;
+        const obj = { ...d, id: d.id || uid(), type: f.type, name: f.name, validUntil: vu, number: f.number, company: f.company, cost: f.cost ? round2(cost) : null, warnDays: f.warnDays === '' ? docType({type:f.type}).warn : Math.round(wd), notes: f.notes, updatedAt: new Date().toISOString() };
+        if (renew && prev) obj.history = [...(prev.history || []), { validUntil: prev.validUntil, number: prev.number || '', company: prev.company || '', cost: prev.cost ?? null, renewedAt: todayISO() }];
+        const target = getV(f.vehicleId);
+        if (!isNew && target.id !== v.id) await store.put('vehicles', {...v, docs: (v.docs||[]).filter(x => x.id !== obj.id)});
+        await loadAll(); const fresh = getV(target.id); const docs = (fresh.docs || []).filter(x => x.id !== obj.id); docs.push(obj);
+        await store.put('vehicles', {...fresh, docs}); m.close(); await refresh(); toast(renew ? 'Zapisano odnowienie.' : 'Zapisano termin.');
+      };
+    }});
 }
 
 /* ---------- UI: toast, modal, confirm ---------- */
@@ -361,7 +438,7 @@ function renderNav(active){
 let charts = [];
 const destroyCharts = () => { charts.forEach(c => c.destroy()); charts = []; };
 const ROUTES = {};
-const TITLES = {pulpit:'Pulpit', pojazdy:'Moje pojazdy', pojazd:'Pojazd', historia:'Historia serwisowa', przypomnienia:'Przypomnienia o wymianach', koszty:'Analiza kosztów', eksport:'Eksport danych i kopia zapasowa', ustawienia:'Ustawienia'};
+const TITLES = {pulpit:'Pulpit', pojazdy:'Moje pojazdy', pojazd:'Pojazd', historia:'Historia serwisowa', przypomnienia:'Przypomnienia i terminy', koszty:'Analiza kosztów', eksport:'Eksport danych i kopia zapasowa', ustawienia:'Ustawienia'};
 function route(){
   const parts = location.hash.replace(/^#\/?/, '').split('/');
   let name = parts[0] || 'pulpit'; if (!ROUTES[name]) name = 'pulpit';
@@ -409,6 +486,8 @@ ROUTES.pulpit = (view) => {
       <div class="tile"><div class="lbl">${ic('chart')}Wydatki łącznie</div><div class="val">${fmtPLN(sum(allEntries, entryTotal))}</div><div class="sub">${allEntries.length} ${plural(allEntries.length,'wpis','wpisy','wpisów')} w historii</div></div>
       <div class="tile"><div class="lbl">${ic('bell')}Terminy</div><div class="val" style="color:${overdue?'var(--bad)':soon?'var(--warn)':'var(--ok)'}">${overdue ? overdue + ' po terminie' : soon ? soon + ' wkrótce' : 'Wszystko OK'}</div><div class="sub">${overdue && soon ? soon + ' zbliża się' : state.reminders.length + ' aktywnych przypomnień'}</div></div>
     </div>
+    <div class="card-head mt2"><h2>${ic('calendar')}Terminy formalne</h2><span class="spacer"></span><a class="btn sm ghost" href="#/przypomnienia">Wszystkie</a><button class="btn sm" data-action="add-doc">${ic('plus')}Dodaj termin</button></div>
+    ${(() => { const ds = allDocs().slice(0, 6); return ds.length ? `<div class="dstrip">${ds.map(x => { const c = countdown(x.i.daysLeft); const t = docType(x.d); return `<div class="dmini ${x.i.status}" data-action="edit-doc" data-vehicle="${x.v.id}" data-id="${x.d.id}"><div class="dm-top"><span class="cat-ico" style="background:${t.color}">${t.abbr}</span><span class="dm-name"><b>${esc(x.d.name || t.name)}</b><small>${esc(vName(x.v))}${x.v.plate?' · '+esc(x.v.plate):''}</small></span></div><div class="dm-count"><span class="big">${c.big}</span> <span class="unit">${c.unit}</span></div><div class="small muted">${x.i.daysLeft < 0 ? 'wygasło ' : 'ważne do '}${fmtDate(x.d.validUntil)}</div></div>`; }).join('')}</div>` : `<div class="card empty" style="padding:22px">${ic('calendar')}<div>Dodaj datę przeglądu, OC lub legalizacji butli LPG – aplikacja będzie odliczać dni do terminu.</div><button class="btn primary mt" data-action="add-doc">${ic('plus')}Dodaj termin</button></div>`; })()}
     <div class="card-head mt2"><h2>${ic('car')}Twoje pojazdy</h2><span class="spacer"></span><button class="btn sm" data-action="add-vehicle">${ic('plus')}Dodaj pojazd</button></div>
     <div class="vgrid">${state.vehicles.map(vehicleCard).join('') || `<button class="add-card" data-action="add-vehicle">${ic('plus')}Dodaj pierwszy pojazd</button>`}</div>
     <div class="grid g2 mt2">
@@ -430,7 +509,7 @@ ROUTES.pulpit = (view) => {
 };
 function vehicleCard(v){
   const es = state.entries.filter(e => e.vehicleId === v.id); const y = String(new Date().getFullYear());
-  const rs = state.reminders.filter(r => r.vehicleId === v.id).map(reminderInfo);
+  const rs = [...state.reminders.filter(r => r.vehicleId === v.id).map(reminderInfo), ...allDocs(v.id).map(x => x.i)];
   const worst = rs.some(i => i.status==='overdue') ? 'overdue' : rs.some(i => i.status==='soon') ? 'soon' : rs.length ? 'ok' : null;
   return `<div class="vcard" data-action="open-vehicle" data-id="${v.id}">
     <div class="vphoto">${v.photo ? `<img src="${v.photo}" alt="">` : `<div class="ph">${CAR_SVG}</div>`}${v.plate?`<div class="plate"><span>${esc(v.plate)}</span></div>`:''}</div>
@@ -473,6 +552,8 @@ ROUTES.pojazd = (view, id) => {
     <div class="tile"><div class="lbl">Robocizna</div><div class="val">${fmtPLN(labor)}</div></div>
     <div class="tile"><div class="lbl">Koszt na 1000 km</div><div class="val">${kmRange>0?fmtPLN((parts+labor)/kmRange*1000):'—'}</div><div class="sub">w zakresie przebiegów historii</div></div>
   </div>
+  <div class="card-head mt2"><h2>${ic('calendar')}Terminy formalne</h2><span class="spacer"></span><button class="btn sm" data-action="add-doc" data-vehicle="${v.id}">${ic('plus')}Dodaj termin</button></div>
+  <div class="rgrid">${allDocs(v.id).map(x => docCard(x, false)).join('') || `<div class="card empty">Brak terminów. Dodaj przegląd techniczny, OC${/LPG/.test(v.fuel||'') ? ' i legalizację butli LPG' : ''}.</div>`}</div>
   <div class="card-head mt2"><h2>${ic('bell')}Przypomnienia</h2><span class="spacer"></span><button class="btn sm" data-action="add-reminder" data-vehicle="${v.id}">${ic('plus')}Dodaj przypomnienie</button></div>
   <div class="rgrid">${rems.map(x => reminderCard(x.r, x.i)).join('') || `<div class="card empty">Brak przypomnień dla tego pojazdu.</div>`}</div>
   <div class="card-head mt2"><h2>${ic('history')}Pełna historia serwisowa</h2></div>
@@ -539,12 +620,15 @@ function entryRow(e, showVehicle){
 let remVehicle = '';
 ROUTES.przypomnienia = (view) => {
   const list = state.reminders.filter(r => getV(r.vehicleId) && (!remVehicle || r.vehicleId === remVehicle)).map(r => ({r, i:reminderInfo(r)})).sort((a,b) => a.i.sortKey - b.i.sortKey);
-  const c = s => list.filter(x => x.i.status === s).length;
+  const dl = allDocs(remVehicle || null); const c = s => list.filter(x => x.i.status === s).length + dl.filter(x => x.i.status === s).length;
   view.innerHTML = `
     <div class="card-head"><select class="input" id="remV" style="width:auto;min-width:220px">${vehicleOptions(true).map(o => `<option value="${o.value}" ${o.value===remVehicle?'selected':''}>${esc(o.label)}</option>`).join('')}</select>
       <span class="status overdue">${c('overdue')} po terminie</span><span class="status soon">${c('soon')} wkrótce</span><span class="status ok">${c('ok')} OK</span>
       <span class="spacer"></span><button class="btn primary" data-action="add-reminder" data-vehicle="${remVehicle}">${ic('plus')}Dodaj przypomnienie</button></div>
     <p class="muted small" style="margin:0 0 14px">Ostatnia wymiana jest ustalana automatycznie na podstawie historii (wpis z tą samą kategorią). Interwały, terminy i progi ostrzeżeń możesz dowolnie edytować dla każdego pojazdu.</p>
+    <div class="card-head"><h2>${ic('calendar')}Terminy formalne</h2><span class="spacer"></span><button class="btn sm" data-action="add-doc" data-vehicle="${remVehicle}">${ic('plus')}Dodaj termin</button></div>
+    <div class="rgrid">${allDocs(remVehicle || null).map(x => docCard(x, true)).join('') || `<div class="card empty">${ic('calendar')}<div>Brak terminów formalnych (przegląd, OC, legalizacja LPG).</div></div>`}</div>
+    <div class="card-head mt2"><h2>${ic('wrench')}Wymiany eksploatacyjne</h2></div>
     <div class="rgrid">${list.map(x => reminderCard(x.r, x.i, true)).join('') || `<div class="card empty">${ic('bell')}<div>Brak przypomnień. Dodaj pierwsze, aby kontrolować terminy wymian.</div></div>`}</div>`;
   $('#remV').onchange = e => { remVehicle = e.target.value; route(); };
 };
@@ -712,12 +796,15 @@ function vehicleForm(v){
       ${fText('purchaseKm','Przebieg przy zakupie [km]', v.purchaseKm!=null?v.purchaseKm:'', {mode:'numeric'})}
       <div class="field"><span class="lbl">Zdjęcie samochodu</span><div style="display:flex;gap:10px;align-items:center"><div class="attach" id="vPhoto"></div><label class="upl">${ic('camera')}Wybierz zdjęcie<input type="file" accept="image/*" id="vPhotoIn"></label></div></div>
       ${fArea('notes','Dodatkowe informacje', v.notes, {ph:'np. kolor, wyposażenie, numer polisy OC, kod radia…'})}
+      ${isNew ? `<div class="form-sec">Terminy formalne (opcjonalnie)</div>${fDate('doc_przeglad','Badanie techniczne ważne do', '')}${fDate('doc_oc','OC ważne do', '')}<div class="full" id="lpgWrap">${fDate('doc_lpg','Legalizacja butli LPG ważna do', '', {hint:'Dotyczy aut z instalacją LPG.'})}</div>` : ''}
       ${isNew ? `<div class="form-sec">Przypomnienia startowe (możesz je później edytować)</div><div class="full tpl-list">${REMINDER_TEMPLATES.map(t => `<label class="check"><input type="checkbox" name="tpl_${t.key}" ${['olej','fp','fk','ph','hamulce'].includes(t.key)?'checked':''}>${esc(t.name)} <span class="faint small">${[t.intervalKm?fmtKm(t.intervalKm):'', t.intervalMonths?t.intervalMonths+' mies.':''].filter(Boolean).join(' / ')}</span></label>`).join('')}</div>` : ''}
       <datalist id="dlMakes">${['Alfa Romeo','Audi','BMW','Citroën','Dacia','Fiat','Ford','Honda','Hyundai','Kia','Mazda','Mercedes-Benz','Mitsubishi','Nissan','Opel','Peugeot','Renault','Seat','Škoda','Subaru','Suzuki','Toyota','Volkswagen','Volvo'].map(x => `<option value="${x}">`).join('')}</datalist>
     </form>`,
     foot: `<button class="btn" data-cancel>Anuluj</button><button class="btn primary" id="vSave">${ic('check')}Zapisz pojazd</button>`,
     onMount(el){
       wireDates(el);
+      const lpgSync = () => { const w = $('#lpgWrap', el); if (w) w.style.display = /LPG/.test($('[name=fuel]', el).value) ? '' : 'none'; };
+      $('[name=fuel]', el).addEventListener('change', lpgSync); lpgSync();
       const drawPhoto = () => { $('#vPhoto', el).innerHTML = photo ? attThumb({id:'p', type:'image/jpeg', data:photo}, true) : ''; };
       drawPhoto();
       $('#vPhoto', el).onclick = e => { if (e.target.closest('[data-rm]')) { photo = null; m.dirty = true; drawPhoto(); } };
@@ -732,9 +819,10 @@ function vehicleForm(v){
         const pd = d.purchaseDate ? parseDatePL(d.purchaseDate) : null; if (d.purchaseDate && !pd) errs.purchaseDate = 'Format DD.MM.RRRR.'; else if (pd && pd > todayISO()) errs.purchaseDate = 'Data zakupu nie może być z przyszłości.';
         const pkm = parseNum(d.purchaseKm); if (d.purchaseKm && (isNaN(pkm) || pkm < 0)) errs.purchaseKm = 'Nieprawidłowa liczba.'; else if (pkm != null && km != null && pkm > km) errs.purchaseKm = 'Większy niż aktualny przebieg.';
         for (const k of ['capacity','power']) { const n = parseNum(d[k]); if (d[k] && (isNaN(n) || n <= 0)) errs[k] = 'Nieprawidłowa liczba.'; }
+        const quickDocs = []; if (isNew) for (const k of ['przeglad','oc','lpg']) { const val = d['doc_' + k]; if (!val || (k === 'lpg' && !/LPG/.test(d.fuel))) continue; const iso = parseDatePL(val); if (!iso) errs['doc_' + k] = 'Format DD.MM.RRRR.'; else quickDocs.push({ id:uid(), type:k, name:'', validUntil:iso, warnDays:DOC_TYPES[k].warn, createdAt:new Date().toISOString() }); }
         if (!showErrors(form, errs)) return;
         const obj = { ...(isNew ? { id: uid(), createdAt: new Date().toISOString() } : v), make:d.make, model:d.model, year, fuel:d.fuel, engine:d.engine, capacity: d.capacity ? parseNum(d.capacity) : null, power: d.power ? parseNum(d.power) : null,
-          plate: d.plate.toUpperCase(), vin, km: Math.round(km), kmDate: (isNew || Math.round(km) !== +v.km) ? todayISO() : (v.kmDate || null), purchaseDate: pd, purchaseKm: pkm != null ? Math.round(pkm) : null, photo, notes:d.notes, updatedAt: new Date().toISOString() };
+          plate: d.plate.toUpperCase(), vin, docs: isNew ? quickDocs : (v.docs || []), km: Math.round(km), kmDate: (isNew || Math.round(km) !== +v.km) ? todayISO() : (v.kmDate || null), purchaseDate: pd, purchaseKm: pkm != null ? Math.round(pkm) : null, photo, notes:d.notes, updatedAt: new Date().toISOString() };
         try {
           await store.put('vehicles', obj);
           if (isNew) { const rs = REMINDER_TEMPLATES.filter(t => d['tpl_'+t.key] === 'on').map(t => ({ id:uid(), vehicleId:obj.id, name:t.name, category:t.category, matchText:t.matchText||'', intervalKm:t.intervalKm, intervalMonths:t.intervalMonths, warnKm:1000, warnDays:30, createdAt:new Date().toISOString() })); if (rs.length) await store.putMany('reminders', rs); }
@@ -1013,6 +1101,17 @@ async function exportPDF(vid, from, to){
   if (sy < H - 40) { doc.setFont('DejaVu','normal'); doc.setFontSize(8.5); doc.setTextColor(...GREY);
     const kms = list.map(e => e.km); const kr = kms.length > 1 ? Math.max(...kms) - Math.min(...kms) : 0;
     doc.text(`Udział części: ${total?Math.round(parts/total*100):0}%  ·  udział robocizny: ${total?Math.round(labor/total*100):0}%${kr>0?`  ·  koszt na 1000 km: ${pdfMoney(total/kr*1000)}`:''}`, M, sy); }
+  // Terminy formalne
+  const vdocs = allDocs(v.id);
+  if (vdocs.length) {
+    let ty = sy + 12; if (ty > H - 50) { doc.addPage(); ty = 20; }
+    doc.setFont('DejaVu','bold'); doc.setFontSize(13); doc.setTextColor(20); doc.text('Terminy formalne', M, ty);
+    doc.autoTable({ startY: ty + 3, margin:{left:M, right:M, top:16, bottom:16}, head:[['Rodzaj','Ważne do','Status','Numer','Firma','Koszt']],
+      body: vdocs.map(x => [x.d.name || docType(x.d).name, fmtDate(x.d.validUntil), `${DOC_STATUS_TXT[x.i.status]} (${countdown(x.i.daysLeft).txt})`, x.d.number || '—', x.d.company || '—', x.d.cost ? pdfMoney(x.d.cost) : '—']),
+      styles:{font:'DejaVu', fontSize:8, cellPadding:1.6, lineColor:[225,228,233], lineWidth:0.15}, headStyles:{fillColor:[60,66,78], textColor:255, fontStyle:'bold'},
+      columnStyles:{1:{cellWidth:20}, 5:{halign:'right', cellWidth:22}},
+      didParseCell: dd => { if (dd.section === 'body' && dd.column.index === 2) { const st = vdocs[dd.row.index].i.status; dd.cell.styles.textColor = st === 'overdue' ? [220,38,38] : st === 'soon' ? [217,119,6] : [22,163,74]; } } });
+  }
   // Zdjęcia i uwagi
   doc.addPage(); let py = 20;
   doc.setFont('DejaVu','bold'); doc.setFontSize(13); doc.setTextColor(20); doc.text('Zdjęcia i uwagi', M, py); py += 6;
@@ -1139,6 +1238,10 @@ function exportXLSX(){
   wsF['!cols'] = [22,12,11,12,20,38,16,18,7,13,13,13,13,13,22,40].map(w => ({wch:w})); wsF['!autofilter'] = { ref:`A1:P${allSorted.length + 1}` };
   XLSX.utils.book_append_sheet(wb, wsF, sheetName('Wszystkie wpisy'));
   // Przypomnienia
+  const dAoa = [['Pojazd','Nr rej.','Rodzaj','Nazwa','Ważne do','Dni do terminu','Status','Numer','Firma','Koszt [zł]','Uwagi','Poprzednie okresy']];
+  allDocs().forEach(x => dAoa.push([vName(x.v), x.v.plate || '', docType(x.d).name, x.d.name || '', fmtDate(x.d.validUntil), x.i.daysLeft, DOC_STATUS_TXT[x.i.status], x.d.number || '', x.d.company || '', x.d.cost ?? '', x.d.notes || '', (x.d.history || []).map(h => `do ${fmtDate(h.validUntil)}${h.cost ? ' (' + fmtPLN(h.cost) + ')' : ''}`).join('; ')]));
+  const wsD = XLSX.utils.aoa_to_sheet(dAoa); wsD['!cols'] = [20,12,26,22,12,14,16,22,22,12,30,40].map(w => ({wch:w}));
+  XLSX.utils.book_append_sheet(wb, wsD, sheetName('Terminy formalne'));
   const rAoa = [['Pojazd','Przypomnienie','Kategoria','Interwał [km]','Interwał [mies.]','Ostatnio – data','Ostatnio – przebieg','Następna – data','Następna – przebieg','Prognoza wg przebiegu','Status']];
   state.reminders.filter(r => getV(r.vehicleId)).forEach(r => { const i = reminderInfo(r); rAoa.push([vName(i.v), r.name, catName(r.category), r.intervalKm || '', r.intervalMonths || '', i.baseDate ? fmtDate(i.baseDate) : '', i.baseKm ?? '', i.nextDate ? fmtDate(i.nextDate) : '', i.nextKm ?? '', i.forecastDate ? fmtDate(i.forecastDate) : '', STATUS_TXT[i.status]]); });
   const wsR = XLSX.utils.aoa_to_sheet(rAoa); wsR['!cols'] = [22,32,20,13,13,14,15,14,15,18,18].map(w => ({wch:w}));
@@ -1337,6 +1440,17 @@ function downloadImportTemplate(){
 /* =========================================================
    DANE PRZYKŁADOWE
    ========================================================= */
+function sampleDocs(vid){
+  const t = todayISO(), now = new Date().toISOString();
+  const D = (type, validUntil, extra={}) => ({ id:'sd-' + uid(), sample:true, type, name:'', validUntil, warnDays: DOC_TYPES[type].warn, createdAt: now, ...extra });
+  return vid === 'sample-honda'
+    ? [D('przeglad', addMonths(t, 5), {company:'SKP Okręgowa Stacja Kontroli', cost:162, history:[{validUntil:addMonths(t, -7), cost:162, company:'SKP Okręgowa Stacja Kontroli', number:'', renewedAt:addMonths(t, -7)}]}),
+       D('oc', addDays(t, 19), {company:'Przykładowe TU S.A.', number:'PL-OC-0000001', cost:690}),
+       D('lpg', '2031-03-01', {number:'BRC-55L-000000', company:'Butla toroidalna 55 l', notes:'Data legalizacji z tabliczki znamionowej butli.'})]
+    : [D('przeglad', addDays(t, 11), {company:'SKP Diagnostyka', cost:199}),
+       D('oc', addMonths(t, 8), {company:'Przykładowe TU S.A.', number:'PL-OC-0000002', cost:1180}),
+       D('ac', addMonths(t, 8), {name:'Assistance', company:'Przykładowe TU S.A.', cost:140})];
+}
 async function seedSample(){
   const now = new Date().toISOString();
   const honda = { id:'sample-honda', sample:true, createdAt:'2020-01-01T00:00:00Z', make:'Honda', model:'Accord', year:2006, fuel:'Benzyna + LPG', engine:'2.0 i-VTEC (K20Z2)', capacity:1998, power:155,
@@ -1390,6 +1504,7 @@ async function seedSample(){
     R(T,'Filtr paliwa','filtr_paliwa',30000,24), R(T,'Płyn hamulcowy','plyn_ham',null,24,{lastDate:'2024-12-10', lastKm:388300}),
     R(T,'Filtr powietrza','filtr_powietrza',30000,24),
   ];
+  honda.docs = sampleDocs('sample-honda'); trafic.docs = sampleDocs('sample-trafic');
   await store.putMany('vehicles', [honda, trafic]); await store.putMany('entries', entries); await store.putMany('reminders', reminders);
   await setMeta('seeded', true);
 }
@@ -1425,6 +1540,12 @@ document.addEventListener('click', async ev => {
     case 'done-reminder': { const r = state.reminders.find(x => x.id === id); const v = getV(r.vehicleId);
       if (!await confirmDialog(`Oznaczyć „${esc(r.name)}” jako wykonane dziś (${fmtDate(todayISO())}) przy przebiegu ${fmtKm(v.km)}?<br><span class="hint">Wskazówka: lepiej dodać wpis serwisowy – wtedy koszt trafi do historii.</span>`, {okText:'Oznacz jako wykonane'})) return;
       await store.put('reminders', {...r, lastDate:todayISO(), lastKm:v.km, nextDate:null, nextKm:null}); await refresh(); toast('Zaktualizowano przypomnienie.'); return; }
+    case 'add-doc': return docForm(vehicle || (location.hash.startsWith('#/pojazd/') ? location.hash.split('/')[2] : ''), null);
+    case 'edit-doc': case 'renew-doc': { const v = getV(vehicle); const d = (v?.docs || []).find(x => x.id === id); if (d) docForm(v.id, d, {renew: action === 'renew-doc'}); return; }
+    case 'del-doc': { const v = getV(vehicle); const d = (v?.docs || []).find(x => x.id === id); if (!d) return;
+      if (!await confirmDialog(`Usunąć termin <b>${esc(d.name || docType(d).name)}</b> (${esc(vName(v))})?`, {okText:'Usuń', danger:true})) return;
+      await store.put('vehicles', {...v, docs: v.docs.filter(x => x.id !== id)}); await refresh();
+      toast('Usunięto termin.', 'warn', {label:'Cofnij', fn: async () => { const vv = getV(v.id); await store.put('vehicles', {...vv, docs:[...(vv.docs||[]), d]}); await refresh(); }}); return; }
     case 'export-pdf': return runBusy(b, () => exportPDF(id, null, null));
     case 'backup': await backup(); toast('Pobrano kopię zapasową.'); if (!modalStack.length) refresh(); return;
   }
@@ -1442,6 +1563,11 @@ async function init(){
   try { db = await openDB(); } catch (err) { $('#view').innerHTML = `<div class="card empty">${ic('alert')}<h3>Nie można otworzyć bazy danych</h3><p>${esc(err.message)}</p><p class="muted">Upewnij się, że przeglądarka nie działa w trybie prywatnym z blokadą pamięci.</p></div>`; return; }
   await loadAll();
   if (!state.meta.seeded) { await seedSample(); await loadAll(); }
+  // migracja v1.3: przykładowe terminy formalne dla istniejących danych przykładowych
+  if (!state.meta.docsMigrated) {
+    for (const v of state.vehicles.filter(v => v.sample && !(v.docs || []).length)) await store.put('vehicles', {...v, docs: sampleDocs(v.id)});
+    await setMeta('docsMigrated', true); await loadAll();
+  }
   try { if (navigator.storage?.persist && !(await navigator.storage.persisted())) await navigator.storage.persist(); } catch {}
   route();
 }
