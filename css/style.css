@@ -292,3 +292,7 @@ textarea.input{min-height:90px;resize:vertical}
 @media (max-width:420px){.g4{grid-template-columns:1fr 1fr;gap:10px}.tile{padding:12px}.detail-grid{grid-template-columns:1fr}}
 @media print{.sidebar,.topbar,.bottomnav,.fab{display:none}
 .adv-toggle{display:none}.main-wrap{margin:0}}
+
+.map-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(170px,1fr));gap:10px}
+.map-grid .input{min-height:40px;padding:6px 10px}
+svg.i.sm-ic{width:14px;height:14px;vertical-align:-2px}

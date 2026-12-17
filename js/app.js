@@ -3,7 +3,7 @@
    Dane: IndexedDB (offline, trwale w przeglądarce)
    ========================================================= */
 'use strict';
-const APP_VERSION = '1.1.0';
+const APP_VERSION = '1.2.0';
 const DB_NAME = 'mojGarazDB';
 const DB_VERSION = 1;          // zwiększ przy zmianie schematu (onupgradeneeded)
 const BACKUP_SCHEMA = 1;
@@ -172,6 +172,25 @@ const partsCost = e => round2((+e.qty||0) * (+e.partPrice||0));
 const entryTotal = e => round2(partsCost(e) + (+e.labor||0));
 
 /* ---------- Przypomnienia – logika ---------- */
+/* Średni przebieg pojazdu (km/dzień) z historii z ostatnich 3 lat – podstawa prognoz */
+function kmDateOf(v){
+  if (v.kmDate) return v.kmDate;
+  const last = state.entries.filter(e => e.vehicleId === v.id).sort(sortDesc)[0];
+  return last && +last.km >= +v.km ? last.date : todayISO();
+}
+function kmRate(vid){
+  const v = getV(vid); if (!v) return null;
+  const ref = { d: kmDateOf(v), km: +v.km || 0 };
+  const cutoff = addMonths(ref.d, -36);
+  const pts = state.entries.filter(e => e.vehicleId === vid && e.date >= cutoff && e.date < ref.d && +e.km < ref.km).map(e => ({ d:e.date, km:+e.km }));
+  if (v.purchaseDate && v.purchaseKm != null && v.purchaseDate >= cutoff && v.purchaseDate < ref.d) pts.push({ d:v.purchaseDate, km:+v.purchaseKm });
+  if (!pts.length) return null;
+  const first = pts.sort((a,b) => a.d.localeCompare(b.d) || a.km - b.km)[0];
+  const days = daysBetween(first.d, ref.d), dk = ref.km - first.km;
+  if (days < 30 || dk <= 0) return null;
+  return { perDay: dk / days, perMonth: dk / days * 30.44, perYear: dk / days * 365.25, refDate: ref.d, refKm: ref.km, since: first.d };
+}
+const addDays = (iso, n) => { const [y,m,d] = iso.split('-').map(Number); return toISO(new Date(y, m-1, d + Math.round(n))); };
 function reminderInfo(r){
   const v = getV(r.vehicleId); const curKm = v ? +v.km || 0 : 0;
   const match = state.entries.filter(e => e.vehicleId === r.vehicleId && r.category && e.category === r.category &&
@@ -184,16 +203,20 @@ function reminderInfo(r){
   const kmLeft = nextKm != null ? nextKm - curKm : null;
   const daysLeft = nextDate ? daysBetween(todayISO(), nextDate) : null;
   const warnKm = r.warnKm ?? 1000, warnDays = r.warnDays ?? 30;
+  // prognoza: kiedy pojazd osiągnie przebieg kolejnej wymiany (przy średnim tempie jazdy)
+  let forecastDate = null, forecastDays = null; const rate = v ? kmRate(v.id) : null;
+  if (rate && kmLeft != null && kmLeft > 0) { const fd = addDays(rate.refDate, kmLeft / rate.perDay); const dd = daysBetween(todayISO(), fd); if (dd < 365 * 15) { forecastDate = fd; forecastDays = dd; } }
   let status = 'ok';
   if (nextKm == null && !nextDate) status = 'none';
   else if ((kmLeft != null && kmLeft <= 0) || (daysLeft != null && daysLeft < 0)) status = 'overdue';
-  else if ((kmLeft != null && kmLeft <= warnKm) || (daysLeft != null && daysLeft <= warnDays)) status = 'soon';
+  else if ((kmLeft != null && kmLeft <= warnKm) || (daysLeft != null && daysLeft <= warnDays) || (forecastDays != null && forecastDays <= warnDays)) status = 'soon';
   // postęp (0..1) do paska
   const pKm = (nextKm != null && baseKm != null && nextKm > baseKm) ? Math.min(1, Math.max(0, (curKm - baseKm) / (nextKm - baseKm))) : null;
   const pT = (nextDate && baseDate && nextDate > baseDate) ? Math.min(1, Math.max(0, daysBetween(baseDate, todayISO()) / daysBetween(baseDate, nextDate))) : null;
   const urgency = status === 'overdue' ? 0 : status === 'soon' ? 1 : status === 'ok' ? 2 : 3;
-  const sortKey = urgency * 1e6 + Math.min(daysLeft ?? 99999, kmLeft != null ? kmLeft / 40 : 99999);
-  return { v, baseDate, baseKm, source, nextKm, nextDate, kmLeft, daysLeft, status, pKm, pT, sortKey, lastE };
+  const sortKey = urgency * 1e6 + Math.min(daysLeft ?? 99999, forecastDays ?? (kmLeft != null ? kmLeft / 40 : 99999));
+  const expectedDate = [nextDate, forecastDate].filter(Boolean).sort()[0] || null;
+  return { v, baseDate, baseKm, source, nextKm, nextDate, kmLeft, daysLeft, status, pKm, pT, sortKey, lastE, forecastDate, forecastDays, rate, expectedDate };
 }
 const STATUS_TXT = { ok:'OK', soon:'Zbliża się termin', overdue:'Po terminie', none:'Brak danych' };
 const statusHTML = s => `<span class="status ${s}">${ic(s==='ok'?'check':s==='none'?'info':'alert')}${STATUS_TXT[s]}</span>`;
@@ -390,7 +413,7 @@ ROUTES.pulpit = (view) => {
     <div class="vgrid">${state.vehicles.map(vehicleCard).join('') || `<button class="add-card" data-action="add-vehicle">${ic('plus')}Dodaj pierwszy pojazd</button>`}</div>
     <div class="grid g2 mt2">
       <div class="card"><div class="card-head"><h2>${ic('bell')}Najbliższe wymiany</h2><span class="spacer"></span><a class="btn sm ghost" href="#/przypomnienia">Wszystkie</a></div>
-        <div class="mini-list">${rems.map(({r, i}) => `<div class="row" data-action="edit-reminder" data-id="${r.id}"><div class="cat-ico" style="background:${catColor(r.category)}">${CAT[r.category]?.abbr||'IN'}</div><div class="grow"><b>${esc(r.name)}</b><small>${esc(vName(i.v))} · ${i.nextDate?fmtDate(i.nextDate):''}${i.nextDate&&i.nextKm!=null?' / ':''}${i.nextKm!=null?fmtKm(i.nextKm):''} · ${leftText(i)}</small></div>${statusHTML(i.status)}</div>`).join('') || `<div class="empty">Brak przypomnień</div>`}</div></div>
+        <div class="mini-list">${rems.map(({r, i}) => `<div class="row" data-action="edit-reminder" data-id="${r.id}"><div class="cat-ico" style="background:${catColor(r.category)}">${CAT[r.category]?.abbr||'IN'}</div><div class="grow"><b>${esc(r.name)}</b><small>${esc(vName(i.v))} · ${i.nextDate?fmtDate(i.nextDate):''}${i.nextDate&&i.nextKm!=null?' / ':''}${i.nextKm!=null?fmtKm(i.nextKm):''} · ${leftText(i)}${i.forecastDate && (!i.nextDate || i.forecastDate < i.nextDate)?` · prognoza ~${fmtDate(i.forecastDate)}`:''}</small></div>${statusHTML(i.status)}</div>`).join('') || `<div class="empty">Brak przypomnień</div>`}</div></div>
       <div class="card"><div class="card-head"><h2>${ic('wrench')}Ostatnie naprawy</h2><span class="spacer"></span><a class="btn sm ghost" href="#/historia">Historia</a></div>
         <div class="mini-list">${recent.map(e => `<div class="row" data-action="view-entry" data-id="${e.id}"><div class="cat-ico" style="background:${catColor(e.category)}">${CAT[e.category]?.abbr||'IN'}</div><div class="grow"><b>${esc(e.name)}</b><small>${fmtDate(e.date)} · ${fmtKm(e.km)} · ${esc(vName(getV(e.vehicleId)))}</small></div><b class="nowrap">${fmtPLN(entryTotal(e))}</b></div>`).join('') || `<div class="empty">Brak wpisów</div>`}</div></div>
     </div>
@@ -439,6 +462,7 @@ ROUTES.pojazd = (view, id) => {
         <div><small>Paliwo</small><b>${esc(v.fuel||'—')}</b></div><div><small>Nr rejestracyjny</small><b>${esc(v.plate||'—')}</b></div>
         <div><small>VIN</small><b class="mono">${esc(v.vin||'—')}</b></div><div><small>Aktualny przebieg</small><b>${fmtKm(v.km)}</b></div>
         <div><small>Data zakupu</small><b>${fmtDate(v.purchaseDate)}</b></div><div><small>Przebieg przy zakupie</small><b>${v.purchaseKm!=null?fmtKm(v.purchaseKm):'—'}</b></div>
+        <div><small>Średni przebieg</small><b>${(() => { const r = kmRate(v.id); return r ? `${fmtNum(r.perMonth)} km/mies. · ${fmtNum(r.perYear)} km/rok` : '— (za mało danych)'; })()}</b></div><div><small>Przebieg aktualny na dzień</small><b>${fmtDate(kmDateOf(v))}</b></div>
       </div>
       ${v.notes ? `<p class="muted small" style="white-space:pre-wrap;margin:12px 0 0">${esc(v.notes)}</p>` : ''}
     </div>
@@ -528,7 +552,7 @@ function reminderCard(r, i, showVehicle){
   const bar = (lbl, p, txt) => p == null ? '' : `<div class="rbar"><small><span>${lbl}</span><span>${txt}</span></small><div class="bar"><i style="width:${Math.round(p*100)}%"></i></div></div>`;
   return `<div class="rcard ${i.status}">
     <div class="top"><div class="cat-ico" style="background:${catColor(r.category)}">${CAT[r.category]?.abbr||'IN'}</div><div><b>${esc(r.name)}</b><small>${showVehicle?esc(vName(i.v))+' · ':''}${[r.intervalKm?'co '+fmtKm(r.intervalKm):'', r.intervalMonths?'co '+r.intervalMonths+' mies.':''].filter(Boolean).join(' lub ') || 'termin ręczny'}</small></div>${statusHTML(i.status)}</div>
-    <div class="small muted">Ostatnio: <b style="color:var(--text)">${i.baseDate?fmtDate(i.baseDate):'—'}${i.baseKm!=null?' · '+fmtKm(i.baseKm):''}</b>${i.source?` <span class="faint">(${i.source})</span>`:''}<br>Następna: <b style="color:var(--text)">${i.nextDate?fmtDate(i.nextDate):'—'}${i.nextKm!=null?' · '+fmtKm(i.nextKm):''}</b> · ${leftText(i)}</div>
+    <div class="small muted">Ostatnio: <b style="color:var(--text)">${i.baseDate?fmtDate(i.baseDate):'—'}${i.baseKm!=null?' · '+fmtKm(i.baseKm):''}</b>${i.source?` <span class="faint">(${i.source})</span>`:''}<br>Następna: <b style="color:var(--text)">${i.nextDate?fmtDate(i.nextDate):'—'}${i.nextKm!=null?' · '+fmtKm(i.nextKm):''}</b> · ${leftText(i)}${i.forecastDate && (!i.nextDate || i.forecastDate < i.nextDate)?`<br>${ic('gauge','sm-ic')} Prognoza wg przebiegu: <b style="color:var(--text)">ok. ${fmtDate(i.forecastDate)}</b> <span class="faint">(śr. ${fmtNum(i.rate.perMonth)} km/mies.)</span>`:''}</div>
     <div class="rbars">${bar('Przebieg', i.pKm, i.nextKm!=null?`${fmtKm(i.v?.km)} / ${fmtKm(i.nextKm)}`:'')}${bar('Czas', i.pT, i.nextDate?`do ${fmtDate(i.nextDate)}`:'')}</div>
     ${i.status==='none'?`<div class="small faint">Brak danych o ostatniej wymianie – dodaj wpis z kategorią „${esc(catName(r.category))}” lub ustaw datę ostatniej wymiany w edycji.</div>`:''}
     ${r.notes?`<div class="small faint">${esc(r.notes)}</div>`:''}
@@ -602,6 +626,9 @@ ROUTES.eksport = (view) => {
       <div class="card exp-card"><div class="ico" style="background:#7c3aed">${ic('image')}</div><h2 style="margin:0">Grafika PNG</h2><p>Estetyczna grafika z historią serwisową wybranego okresu: czytelna tabela, kafelki z kosztami i podział na kategorie. Idealna do wysłania lub ogłoszenia sprzedaży.</p><button class="btn primary" id="bPng">${ic('download')}Pobierz PNG</button></div>
       <div class="card exp-card"><div class="ico" style="background:#16a34a">${ic('table')}</div><h2 style="margin:0">Excel XLSX / CSV</h2><p>Cała historia w XLSX: arkusz podsumowania kosztów, osobny arkusz dla każdego pojazdu (z formułami), zestawienia według kategorii i lat, przypomnienia. CSV – wybrany pojazd lub wszystko.</p><div class="btn-row" style="margin-top:auto"><button class="btn primary" id="bXlsx">${ic('download')}XLSX</button><button class="btn" id="bCsv">${ic('download')}CSV</button></div></div>
     </div>
+    <div class="card mt2"><h2>${ic('upload')}Import historii z Excela / CSV</h2>
+      <p class="muted" style="margin-top:0">Wczytaj stare zapiski z arkusza (.xlsx, .xls, .csv). Aplikacja sama rozpozna kolumny (data, przebieg, część, koszty…), a Ty sprawdzisz podgląd przed zapisaniem. Działa też z plikami wyeksportowanymi z MÓJ GARAŻ.</p>
+      <div class="btn-row"><label class="btn primary">${ic('upload')}Wybierz plik do importu…<input type="file" id="importFile" accept=".xlsx,.xls,.csv,.txt,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.ms-excel" hidden></label><button class="btn" id="bTpl">${ic('table')}Pobierz szablon XLSX</button></div></div>
     <div class="card mt2"><h2>${ic('db')}Kopia zapasowa całej bazy</h2>
       <p class="muted" style="margin-top:0">Plik .json zawiera wszystkie pojazdy, wpisy, przypomnienia, zdjęcia i faktury. Przechowuj go na dysku, w chmurze lub na pendrivie. ${lb ? `Ostatnia kopia: <b>${fmtDate(lb.slice(0,10))} ${lb.slice(11,16)}</b>.` : '<b>Nie wykonano jeszcze kopii.</b>'}</p>
       <div class="btn-row"><button class="btn primary" data-action="backup">${ic('download')}Utwórz kopię zapasową</button><label class="btn">${ic('upload')}Przywróć z kopii…<input type="file" id="restoreFile" accept=".json,application/json" hidden></label></div>
@@ -619,6 +646,8 @@ ROUTES.eksport = (view) => {
   $('#bPng').onclick = () => { const r = range(); if (r) runBusy($('#bPng'), () => exportPNG(expF.vehicle, r.from, r.to)); };
   $('#bXlsx').onclick = () => runBusy($('#bXlsx'), exportXLSX);
   $('#bCsv').onclick = () => exportCSVDialog();
+  $('#importFile').onchange = e => { const f = e.target.files[0]; e.target.value = ''; if (f) importDialog(f); };
+  $('#bTpl').onclick = () => downloadImportTemplate();
   $('#restoreFile').onchange = e => { const f = e.target.files[0]; e.target.value = ''; if (f) restoreBackup(f); };
 };
 async function runBusy(btn, fn){
@@ -705,7 +734,7 @@ function vehicleForm(v){
         for (const k of ['capacity','power']) { const n = parseNum(d[k]); if (d[k] && (isNaN(n) || n <= 0)) errs[k] = 'Nieprawidłowa liczba.'; }
         if (!showErrors(form, errs)) return;
         const obj = { ...(isNew ? { id: uid(), createdAt: new Date().toISOString() } : v), make:d.make, model:d.model, year, fuel:d.fuel, engine:d.engine, capacity: d.capacity ? parseNum(d.capacity) : null, power: d.power ? parseNum(d.power) : null,
-          plate: d.plate.toUpperCase(), vin, km: Math.round(km), purchaseDate: pd, purchaseKm: pkm != null ? Math.round(pkm) : null, photo, notes:d.notes, updatedAt: new Date().toISOString() };
+          plate: d.plate.toUpperCase(), vin, km: Math.round(km), kmDate: (isNew || Math.round(km) !== +v.km) ? todayISO() : (v.kmDate || null), purchaseDate: pd, purchaseKm: pkm != null ? Math.round(pkm) : null, photo, notes:d.notes, updatedAt: new Date().toISOString() };
         try {
           await store.put('vehicles', obj);
           if (isNew) { const rs = REMINDER_TEMPLATES.filter(t => d['tpl_'+t.key] === 'on').map(t => ({ id:uid(), vehicleId:obj.id, name:t.name, category:t.category, matchText:t.matchText||'', intervalKm:t.intervalKm, intervalMonths:t.intervalMonths, warnKm:1000, warnDays:30, createdAt:new Date().toISOString() })); if (rs.length) await store.putMany('reminders', rs); }
@@ -723,7 +752,7 @@ function kmDialog(v){
         if (km == null || isNaN(km) || km < 0) errs.km = 'Podaj liczbę ≥ 0.';
         if (!showErrors(form, errs)) return;
         if (km < v.km && !await confirmDialog(`Nowy przebieg (${fmtKm(km)}) jest mniejszy niż zapisany (${fmtKm(v.km)}). Zapisać mimo to?`, {okText:'Zapisz'})) return;
-        await store.put('vehicles', {...v, km: Math.round(km), updatedAt:new Date().toISOString()}); m.close(); await refresh(); toast('Zaktualizowano przebieg.'); };
+        await store.put('vehicles', {...v, km: Math.round(km), kmDate: todayISO(), updatedAt:new Date().toISOString()}); m.close(); await refresh(); toast('Zaktualizowano przebieg.'); };
       $('#kSave', el).onclick = save; $('#kf', el).onsubmit = e => { e.preventDefault(); save(); };
     }});
 }
@@ -794,7 +823,7 @@ function entryForm(e, preset={}){
         try {
           await store.put('entries', obj);
           const v = getV(obj.vehicleId); let kmMsg = '';
-          if (v && obj.km > (+v.km || 0)) { await store.put('vehicles', {...v, km: obj.km, updatedAt:new Date().toISOString()}); kmMsg = ' Przebieg pojazdu zaktualizowano.'; }
+          if (v && obj.km > (+v.km || 0)) { await store.put('vehicles', {...v, km: obj.km, kmDate: obj.date, updatedAt:new Date().toISOString()}); kmMsg = ' Przebieg pojazdu zaktualizowano.'; }
           mm.close(); await refresh(); toast((isNew ? 'Dodano wpis.' : 'Zapisano zmiany.') + kmMsg);
         } catch (err) { toast('Nie udało się zapisać: ' + err.message, 'err'); }
       };
@@ -1110,9 +1139,9 @@ function exportXLSX(){
   wsF['!cols'] = [22,12,11,12,20,38,16,18,7,13,13,13,13,13,22,40].map(w => ({wch:w})); wsF['!autofilter'] = { ref:`A1:P${allSorted.length + 1}` };
   XLSX.utils.book_append_sheet(wb, wsF, sheetName('Wszystkie wpisy'));
   // Przypomnienia
-  const rAoa = [['Pojazd','Przypomnienie','Kategoria','Interwał [km]','Interwał [mies.]','Ostatnio – data','Ostatnio – przebieg','Następna – data','Następna – przebieg','Status']];
-  state.reminders.filter(r => getV(r.vehicleId)).forEach(r => { const i = reminderInfo(r); rAoa.push([vName(i.v), r.name, catName(r.category), r.intervalKm || '', r.intervalMonths || '', i.baseDate ? fmtDate(i.baseDate) : '', i.baseKm ?? '', i.nextDate ? fmtDate(i.nextDate) : '', i.nextKm ?? '', STATUS_TXT[i.status]]); });
-  const wsR = XLSX.utils.aoa_to_sheet(rAoa); wsR['!cols'] = [22,32,20,13,13,14,15,14,15,18].map(w => ({wch:w}));
+  const rAoa = [['Pojazd','Przypomnienie','Kategoria','Interwał [km]','Interwał [mies.]','Ostatnio – data','Ostatnio – przebieg','Następna – data','Następna – przebieg','Prognoza wg przebiegu','Status']];
+  state.reminders.filter(r => getV(r.vehicleId)).forEach(r => { const i = reminderInfo(r); rAoa.push([vName(i.v), r.name, catName(r.category), r.intervalKm || '', r.intervalMonths || '', i.baseDate ? fmtDate(i.baseDate) : '', i.baseKm ?? '', i.nextDate ? fmtDate(i.nextDate) : '', i.nextKm ?? '', i.forecastDate ? fmtDate(i.forecastDate) : '', STATUS_TXT[i.status]]); });
+  const wsR = XLSX.utils.aoa_to_sheet(rAoa); wsR['!cols'] = [22,32,20,13,13,14,15,14,15,18,18].map(w => ({wch:w}));
   XLSX.utils.book_append_sheet(wb, wsR, sheetName('Przypomnienia'));
   XLSX.writeFile(wb, `MojGaraz_historia_${todayISO()}.xlsx`, { compression:true });
   toast('Wygenerowano plik XLSX.');
@@ -1132,6 +1161,177 @@ function exportCSV(vid){
   const v = getV(vid);
   downloadBlob(new Blob([csv], {type:'text/csv;charset=utf-8'}), `MojGaraz_${v ? slug(vName(v)) : 'wszystkie'}_${todayISO()}.csv`);
   toast('Wygenerowano plik CSV.');
+}
+
+/* =========================================================
+   IMPORT HISTORII (XLSX / XLS / CSV)
+   ========================================================= */
+const IMPORT_FIELDS = [
+  {key:'date', label:'Data *', syn:['data','data wykonania','data naprawy','date','dzień','dzien']},
+  {key:'km', label:'Przebieg [km] *', syn:['przebieg','przebieg [km]','km','licznik','stan licznika','mileage','odometer']},
+  {key:'name', label:'Część / usługa *', syn:['czynność / część','czynnosc / czesc','część','czesc','usługa','usluga','nazwa','opis czynności','czynność','naprawa','wykonano','część / usługa']},
+  {key:'category', label:'Kategoria', syn:['kategoria','rodzaj','typ','category']},
+  {key:'manufacturer', label:'Producent', syn:['producent','marka części','firma','manufacturer','brand']},
+  {key:'partNo', label:'Nr katalogowy', syn:['nr katalogowy','numer katalogowy','nr kat.','nr części','numer części','indeks','part number','oe']},
+  {key:'qty', label:'Ilość', syn:['ilość','ilosc','szt','szt.','ilość szt.','qty']},
+  {key:'partPrice', label:'Cena jedn. części', syn:['cena jedn. [zł]','cena jedn.','cena jednostkowa','cena za szt.','cena części','cena czesci','cena']},
+  {key:'partsTotal', label:'Części razem', syn:['części [zł]','części razem','koszt części','czesci']},
+  {key:'labor', label:'Robocizna', syn:['robocizna [zł]','robocizna','koszt robocizny','usługa [zł]','labor']},
+  {key:'total', label:'Razem (łącznie)', syn:['razem [zł]','razem','łącznie','lacznie','koszt','kwota','suma','total','koszt całkowity']},
+  {key:'place', label:'Miejsce', syn:['miejsce','gdzie','miejsce wykonania']},
+  {key:'workshop', label:'Warsztat', syn:['warsztat','nazwa warsztatu','serwis','mechanik']},
+  {key:'description', label:'Opis / uwagi', syn:['opis','uwagi','notatki','komentarz','opis dodatkowy']},
+  {key:'vehicle', label:'Pojazd / nr rej.', syn:['nr rej.','nr rejestracyjny','numer rejestracyjny','rejestracja','pojazd','samochód','samochod','auto']},
+];
+const normH = s => String(s ?? '').toLowerCase().replace(/\s+/g, ' ').trim();
+function parseCSV(text){
+  const first = text.split(/\r?\n/).find(l => l.trim()) || '';
+  const cnt = ch => (first.match(new RegExp('\\' + ch, 'g')) || []).length;
+  const FS = [';', '\t', ',', '|'].map(c => [c, cnt(c)]).sort((a,b) => b[1] - a[1])[0][0];
+  const rows = []; let row = [], cur = '', q = false;
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (q) { if (c === '"') { if (text[i+1] === '"') { cur += '"'; i++; } else q = false; } else cur += c; }
+    else if (c === '"') q = true;
+    else if (c === FS) { row.push(cur); cur = ''; }
+    else if (c === '\n' || c === '\r') { if (c === '\r' && text[i+1] === '\n') i++; row.push(cur); rows.push(row); row = []; cur = ''; }
+    else cur += c;
+  }
+  if (cur !== '' || row.length) { row.push(cur); rows.push(row); }
+  return rows.filter(r => r.some(x => String(x).trim() !== ''));
+}
+async function readImportFile(file){
+  const buf = await file.arrayBuffer(); const isCSV = /\.(csv|txt)$/i.test(file.name) || /text\/csv/.test(file.type);
+  if (isCSV) {
+    let text; try { text = new TextDecoder('utf-8', {fatal:true}).decode(buf); } catch { text = new TextDecoder('windows-1250').decode(buf); }
+    return [{ name: file.name, rows: parseCSV(text.replace(/^\ufeff/, '')) }];
+  }
+  const wb = XLSX.read(buf, {type:'array'});
+  return wb.SheetNames.map(n => ({ name:n, rows: XLSX.utils.sheet_to_json(wb.Sheets[n], {header:1, raw:true, defval:''}).filter(r => r.some(x => String(x).trim() !== '')) }));
+}
+function detectHeader(rows){
+  let best = {row:0, score:-1, map:{}};
+  for (let r = 0; r < Math.min(rows.length, 12); r++) {
+    const map = {}; let score = 0;
+    rows[r].forEach((h, c) => { const n = normH(h); if (!n) return;
+      const f = IMPORT_FIELDS.find(f => !(f.key in map) && f.syn.some(sy => n === sy)) || IMPORT_FIELDS.find(f => !(f.key in map) && f.syn.some(sy => sy.length > 3 && n.startsWith(sy)));
+      if (f) { map[f.key] = c; score++; } });
+    if (score > best.score) best = {row:r, score, map};
+  }
+  return best;
+}
+function parseImpDate(v){
+  if (v === '' || v == null) return null;
+  if (typeof v === 'number' && v > 20000 && v < 80000) { const d = new Date(Date.UTC(1899, 11, 30) + Math.round(v) * 86400000); return `${d.getUTCFullYear()}-${pad(d.getUTCMonth()+1)}-${pad(d.getUTCDate())}`; }
+  const s = String(v).trim(); let m;
+  if ((m = /^(\d{4})[-./](\d{1,2})[-./](\d{1,2})/.exec(s))) return parseDatePL(`${pad(m[3])}.${pad(m[2])}.${m[1]}`);
+  if ((m = /^(\d{1,2})[-./](\d{1,2})[-./](\d{4})/.exec(s))) return parseDatePL(`${pad(m[1])}.${pad(m[2])}.${m[3]}`);
+  if ((m = /^(\d{1,2})[-./](\d{1,2})[-./](\d{2})$/.exec(s))) return parseDatePL(`${pad(m[1])}.${pad(m[2])}.20${m[3]}`);
+  return null;
+}
+function parseImpNum(v){
+  if (v === '' || v == null) return null; if (typeof v === 'number') return v;
+  let s = String(v).replace(/[^\d,.\-]/g, ''); if (!s || s === '-') return null;
+  if (s.includes(',') && s.includes('.')) s = s.lastIndexOf(',') > s.lastIndexOf('.') ? s.replace(/\./g, '').replace(',', '.') : s.replace(/,/g, '');
+  else if (s.includes(',')) s = s.replace(',', '.');
+  else if (/^\d{1,3}(\.\d{3})+$/.test(s)) s = s.replace(/\./g, '');
+  const n = parseFloat(s); return isNaN(n) ? null : n;
+}
+const CAT_HINTS = [[/filtr\w* oleju|filtr oleju/,'filtr_oleju'],[/filtr\w* powietrz/,'filtr_powietrza'],[/kabin/,'filtr_kabinowy'],[/filtr\w* paliw/,'filtr_paliwa'],[/rozrz/,'rozrzad'],[/pasek|osprz/,'pasek'],[/klock/,'klocki'],[/tarcz/,'tarcze'],[/płyn\w* ham|plyn\w* ham|dot ?4|dot ?5/,'plyn_ham'],[/chłodn|chlodn|płyn\w* chł|g1[23]/,'plyn_chl'],[/sprzęg|sprzeg|dwumas/,'sprzeglo'],[/amortyz|wahacz|łącznik|lacznik|tuleje|sprężyn|sprezyn|zawiesz|sworz/,'zawieszenie'],[/kierow|maglown|drążek|drazek|końcówk|koncowk|wspomag/,'kierownicze'],[/opon|koła|kola|wyważ|wywaz|felg/,'opony'],[/akumul/,'akumulator'],[/świec|swiec/,'swiece'],[/wydech|tłumik|tlumik|dpf|katalizat/,'wydech'],[/klima/,'klima'],[/skrzyn/,'skrzynia'],[/silnik|uszczelk|egr|turbo|wtrysk|głowic|glowic/,'silnik'],[/olej/,'olej']];
+function guessCategory(catText, name){
+  const c = normH(catText);
+  if (c) { const byName = CATEGORIES.find(x => normH(x.name) === c || x.id === c); if (byName) return byName.id; const part = CATEGORIES.find(x => c.length > 3 && normH(x.name).startsWith(c)); if (part) return part.id; }
+  const t = normH(`${catText} ${name}`); const h = CAT_HINTS.find(([re]) => re.test(t)); return h ? h[1] : 'inne';
+}
+const normPlate = s => String(s || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+function matchVehicle(val){
+  const p = normPlate(val); if (p) { const v = state.vehicles.find(v => normPlate(v.plate) === p); if (v) return v; }
+  const n = normH(val); return n ? state.vehicles.find(v => normH(vName(v)) === n || normH(`${vName(v)} ${v.plate}`) === n) : null;
+}
+function buildImportRows(sheet, hdr, map, opts){
+  const out = [];
+  sheet.rows.slice(hdr + 1).forEach((r, idx) => {
+    const g = k => map[k] != null && map[k] !== '' ? r[map[k]] : '';
+    const rowNo = hdr + idx + 2; const errs = [];
+    const date = parseImpDate(g('date')); const km = parseImpNum(g('km')); const name = String(g('name') ?? '').trim();
+    if (!date) errs.push('brak/zła data'); else if (date > todayISO()) errs.push('data z przyszłości');
+    if (km == null || km < 0) errs.push('brak przebiegu'); if (!name) errs.push('brak nazwy');
+    let v = opts.mode === 'column' ? (matchVehicle(g('vehicle')) || getV(opts.fallback)) : getV(opts.vehicle);
+    if (!v) errs.push(`nie dopasowano pojazdu${String(g('vehicle')).trim() ? ' „' + String(g('vehicle')).trim() + '”' : ''}`);
+    const qty = parseImpNum(g('qty')) || 1; const labor = parseImpNum(g('labor')) || 0;
+    let pp = parseImpNum(g('partPrice')); const pt = parseImpNum(g('partsTotal')), tot = parseImpNum(g('total'));
+    if (pp == null && pt != null) pp = pt / qty; if (pp == null && tot != null) pp = Math.max(0, tot - labor) / qty; pp = pp || 0;
+    const ws = String(g('workshop') ?? '').trim(); const plc = normH(g('place'));
+    const e = { vehicleId: v?.id, date, km: km != null ? Math.round(km) : null, name, category: guessCategory(g('category'), name),
+      manufacturer: String(g('manufacturer') ?? '').trim(), partNo: String(g('partNo') ?? '').trim(), qty: round2(qty), partPrice: round2(pp), labor: round2(labor),
+      place: (plc.includes('warszt') || plc.includes('serwis') || (ws && !plc.includes('gara'))) ? 'warsztat' : 'garaz', workshop: ws, description: String(g('description') ?? '').trim() };
+    const same = x => x.vehicleId === e.vehicleId && x.date === e.date && +x.km === e.km && normH(x.name) === normH(e.name);
+    if (!errs.length && state.entries.some(same)) errs.push('już jest w historii');
+    else if (!errs.length && out.some(o => !o.errs.length && same(o.e))) errs.push('powtórzony w pliku');
+    out.push({ rowNo, e, errs });
+  });
+  return out;
+}
+function importDialog(file){
+  if (!state.vehicles.length) { toast('Najpierw dodaj pojazd, do którego zaimportujesz historię.', 'warn'); return; }
+  readImportFile(file).then(sheets => {
+    sheets = sheets.filter(s => s.rows.length > 1); if (!sheets.length) { toast('Plik jest pusty lub nie zawiera tabeli.', 'err'); return; }
+    // wybierz arkusz z najlepiej rozpoznanymi nagłówkami
+    let si = 0, bestScore = -1; sheets.forEach((s, k) => { const d = detectHeader(s.rows); if (d.score > bestScore && s.rows.length > 1) { bestScore = d.score; si = k; } });
+    let det = detectHeader(sheets[si].rows), map = {...det.map}, hdr = det.row;
+    const vDef = expF.vehicle || state.vehicles[0].id;
+    const m = openModal({ title:`Import: ${esc(file.name)}`, wide:true, guard:false,
+      body:`<div class="form-grid">
+        ${sheets.length > 1 ? fSelect('sheet','Arkusz', sheets.map((s,k) => ({value:k, label:`${s.name} (${s.rows.length} wierszy)`})), si, {full:true}) : ''}
+        ${fSelect('mode','Przypisz wpisy do pojazdu', [{value:'one',label:'Wszystkie do wybranego pojazdu'},{value:'column',label:'Według kolumny „Pojazd / nr rej.”'}], map.vehicle != null ? 'column' : 'one')}
+        ${fSelect('vehicle','Pojazd', vehicleOptions(false), vDef)}
+        ${fSelect('fallback','Gdy w kolumnie nie rozpoznano pojazdu', [{value:'',label:'— pomiń taki wiersz —'}, ...vehicleOptions(false)], '')}
+        <div class="form-sec">Dopasowanie kolumn (sprawdź i popraw w razie potrzeby)</div>
+        <div class="full map-grid" id="mapGrid"></div>
+        <div class="form-sec">Podgląd</div>
+        <div class="full" id="impSum"></div>
+        <div class="full" style="overflow:auto;max-height:340px" id="impPrev"></div>
+      </div>`,
+      foot:`<button class="btn" data-cancel>Anuluj</button><button class="btn primary" id="impGo">${ic('upload')}Importuj</button>`,
+      onMount(el){
+        const F = n => $(`[name="${n}"]`, el);
+        const drawMap = () => { const head = sheets[si].rows[hdr] || [];
+          $('#mapGrid', el).innerHTML = IMPORT_FIELDS.map(f => `<div class="field"><label>${f.label}</label><select class="input" data-map="${f.key}"><option value="">— brak —</option>${head.map((h, c) => `<option value="${c}" ${map[f.key]===c?'selected':''}>${esc(String(h).trim() || 'Kolumna ' + (c+1))}</option>`).join('')}</select></div>`).join(''); };
+        let rows = [];
+        const preview = () => {
+          const col = F('mode').value === 'column'; F('vehicle').closest('.field').style.display = col ? 'none' : ''; F('fallback').closest('.field').style.display = col ? '' : 'none';
+          rows = buildImportRows(sheets[si], hdr, map, { mode: F('mode').value, vehicle: F('vehicle').value, fallback: F('fallback').value });
+          const ok = rows.filter(r => !r.errs.length), dup = rows.filter(r => r.errs.includes('już jest w historii'));
+          $('#impSum', el).innerHTML = `<div class="notice" style="background:var(--surface2);border-color:var(--border)">${ic('info')}<div class="grow">Wiersze z danymi: <b>${rows.length}</b> · do importu: <b style="color:var(--ok)">${ok.length}</b> · pominięte: <b style="color:${rows.length-ok.length?'var(--warn)':'inherit'}">${rows.length - ok.length}</b>${dup.length?` (w tym ${dup.length} duplikatów)`:''} · suma kosztów: <b>${fmtPLN(sum(ok, r => entryTotal(r.e)))}</b></div></div>`;
+          $('#impPrev', el).innerHTML = `<table class="tbl"><thead><tr><th>Wiersz</th><th>Data</th><th class="num">Przebieg</th><th>Część / usługa</th><th>Kategoria</th><th>Pojazd</th><th class="num">Razem</th><th>Status</th></tr></thead><tbody>${rows.slice(0, 60).map(r => `<tr><td>${r.rowNo}</td><td class="nowrap">${r.e.date?fmtDate(r.e.date):'—'}</td><td class="num">${r.e.km!=null?fmtKm(r.e.km):'—'}</td><td>${esc(r.e.name||'—')}</td><td>${esc(catName(r.e.category))}</td><td class="nowrap">${esc(vName(getV(r.e.vehicleId)))}</td><td class="num">${fmtPLN(entryTotal(r.e))}</td><td>${r.errs.length?`<span class="status overdue">${esc(r.errs.join(', '))}</span>`:'<span class="status ok">OK</span>'}</td></tr>`).join('')}</tbody></table>${rows.length > 60 ? `<p class="hint">Pokazano 60 z ${rows.length} wierszy.</p>` : ''}`;
+          $('#impGo', el).disabled = !ok.length; $('#impGo', el).innerHTML = `${ic('upload')}Importuj ${ok.length} ${plural(ok.length,'wpis','wpisy','wpisów')}`;
+        };
+        drawMap(); preview();
+        $('#mapGrid', el).addEventListener('change', e => { const k = e.target.dataset.map; if (k) { map[k] = e.target.value === '' ? null : +e.target.value; preview(); } });
+        F('mode').onchange = preview; F('vehicle').onchange = preview; F('fallback').onchange = preview;
+        F('sheet')?.addEventListener('change', () => { si = +F('sheet').value; det = detectHeader(sheets[si].rows); map = {...det.map}; hdr = det.row; drawMap(); preview(); });
+        $('#impGo', el).onclick = async () => {
+          const ok = rows.filter(r => !r.errs.length); if (!ok.length) return;
+          const batch = 'imp-' + uid(); const now = new Date().toISOString();
+          const ents = ok.map(r => { const e = { ...r.e, id: uid() + Math.random().toString(36).slice(2,5), importBatch: batch, attachments: [], createdAt: now, updatedAt: now }; e.partsCost = partsCost(e); e.total = entryTotal(e); return e; });
+          try {
+            await store.putMany('entries', ents);
+            const vids = [...new Set(ents.map(e => e.vehicleId))];
+            for (const id of vids) { const v = getV(id); const top = ents.filter(e => e.vehicleId === id).sort((a,b) => b.km - a.km)[0]; if (top && top.km > (+v.km || 0)) await store.put('vehicles', {...v, km: top.km, kmDate: top.date, updatedAt: now}); }
+            m.close(); await refresh();
+            toast(`Zaimportowano ${ents.length} ${plural(ents.length,'wpis','wpisy','wpisów')}.`, 'ok', { label:'Cofnij', fn: async () => { await store.delMany('entries', ents.map(e => e.id)); await refresh(); toast('Cofnięto import.'); } });
+          } catch (err) { toast('Błąd importu: ' + err.message, 'err'); }
+        };
+      }});
+  }).catch(err => { console.error(err); toast('Nie udało się odczytać pliku: ' + err.message, 'err'); });
+}
+function downloadImportTemplate(){
+  const aoa = [['Data','Przebieg [km]','Kategoria','Czynność / część','Producent','Nr katalogowy','Ilość','Cena jedn. [zł]','Robocizna [zł]','Miejsce','Warsztat','Opis','Nr rej.'],
+    ['15.03.2024', 150200, 'Olej silnikowy', 'Olej 5W-30 4,5 l', 'Castrol', 'EDGE 5W-30', 5, '39,90', 0, 'Własny garaż', '', 'Przykładowy wiersz – usuń go', ''],
+    ['02.06.2024', 152800, 'Klocki hamulcowe', 'Klocki hamulcowe przód', 'TRW', 'GDB1234', 1, '180,00', '120,00', 'Warsztat', 'Auto-Serwis', 'Przykładowy wiersz – usuń go', '']];
+  const ws = XLSX.utils.aoa_to_sheet(aoa); ws['!cols'] = [12,14,22,34,16,18,8,14,14,14,20,34,12].map(w => ({wch:w}));
+  const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, ws, 'Historia');
+  XLSX.writeFile(wb, 'MojGaraz_szablon_importu.xlsx');
 }
 
 /* =========================================================
