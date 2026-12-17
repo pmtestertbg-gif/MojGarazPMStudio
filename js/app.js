@@ -3,7 +3,7 @@
    Dane: IndexedDB (offline, trwale w przeglądarce)
    ========================================================= */
 'use strict';
-const APP_VERSION = '1.3.0';
+const APP_VERSION = '1.4.0';
 const DB_NAME = 'mojGarazDB';
 const DB_VERSION = 1;          // zwiększ przy zmianie schematu (onupgradeneeded)
 const BACKUP_SCHEMA = 1;
@@ -447,6 +447,7 @@ function route(){
   $('#pageTitle').textContent = TITLES[name];
   const view = $('#view'); view.innerHTML = '';
   ROUTES[name](view, decodeURIComponent(parts[1] || ''));
+  stats.view(name);
   window.scrollTo(0, 0);
 }
 const refresh = async () => { await loadAll(); const y = window.scrollY; route(); window.scrollTo(0, y); };
@@ -493,7 +494,7 @@ ROUTES.pulpit = (view) => {
     <div class="grid g2 mt2">
       <div class="card"><div class="card-head"><h2>${ic('bell')}Najbliższe wymiany</h2><span class="spacer"></span><a class="btn sm ghost" href="#/przypomnienia">Wszystkie</a></div>
         <div class="mini-list">${rems.map(({r, i}) => `<div class="row" data-action="edit-reminder" data-id="${r.id}"><div class="cat-ico" style="background:${catColor(r.category)}">${CAT[r.category]?.abbr||'IN'}</div><div class="grow"><b>${esc(r.name)}</b><small>${esc(vName(i.v))} · ${i.nextDate?fmtDate(i.nextDate):''}${i.nextDate&&i.nextKm!=null?' / ':''}${i.nextKm!=null?fmtKm(i.nextKm):''} · ${leftText(i)}${i.forecastDate && (!i.nextDate || i.forecastDate < i.nextDate)?` · prognoza ~${fmtDate(i.forecastDate)}`:''}</small></div>${statusHTML(i.status)}</div>`).join('') || `<div class="empty">Brak przypomnień</div>`}</div></div>
-      <div class="card"><div class="card-head"><h2>${ic('wrench')}Ostatnie naprawy</h2><span class="spacer"></span><a class="btn sm ghost" href="#/historia">Historia</a></div>
+      <div class="card"><div class="card-head"><h2>${ic('wrench')}Ostatnie naprawy</h2><span class="spacer"></span><button class="btn sm" data-action="receipt">${ic('camera')}Z paragonu</button><a class="btn sm ghost" href="#/historia">Historia</a></div>
         <div class="mini-list">${recent.map(e => `<div class="row" data-action="view-entry" data-id="${e.id}"><div class="cat-ico" style="background:${catColor(e.category)}">${CAT[e.category]?.abbr||'IN'}</div><div class="grow"><b>${esc(e.name)}</b><small>${fmtDate(e.date)} · ${fmtKm(e.km)} · ${esc(vName(getV(e.vehicleId)))}</small></div><b class="nowrap">${fmtPLN(entryTotal(e))}</b></div>`).join('') || `<div class="empty">Brak wpisów</div>`}</div></div>
     </div>
     <div class="card mt2"><div class="card-head"><h2>${ic('chart')}Koszty serwisowania w roku</h2><span class="spacer"></span><select class="input" id="dashYear" style="width:auto;min-height:38px">${years.map(x => `<option ${x===y?'selected':''}>${x}</option>`).join('')}</select></div>
@@ -520,7 +521,7 @@ function vehicleCard(v){
 
 /* ---------- Pojazdy ---------- */
 ROUTES.pojazdy = (view) => {
-  view.innerHTML = `<div class="card-head"><p class="muted" style="margin:0">Każdy pojazd ma osobną historię serwisową, przypomnienia i statystyki.</p><span class="spacer"></span><button class="btn primary" data-action="add-vehicle">${ic('plus')}Dodaj pojazd</button></div>
+  view.innerHTML = `<div class="card-head"><p class="muted" style="margin:0">Każdy pojazd ma osobną historię serwisową, przypomnienia i statystyki.</p><span class="spacer"></span><button class="btn" data-action="add-vehicle-ocr">${ic('camera')}Ze zdjęcia dowodu</button><button class="btn primary" data-action="add-vehicle">${ic('plus')}Dodaj pojazd</button></div>
   <div class="vgrid">${state.vehicles.map(vehicleCard).join('')}<button class="add-card" data-action="add-vehicle"><div style="display:grid;place-items:center;gap:8px">${ic('plus')}Dodaj pojazd</div></button></div>`;
 };
 ROUTES.pojazd = (view, id) => {
@@ -534,7 +535,7 @@ ROUTES.pojazd = (view, id) => {
   <div class="vhero">
     <div class="vphoto">${v.photo ? `<img src="${v.photo}" alt="">` : `<div class="ph">${CAR_SVG}</div>`}${v.plate?`<div class="plate"><span>${esc(v.plate)}</span></div>`:''}</div>
     <div>
-      <div class="btn-row" style="margin-bottom:14px"><button class="btn primary" data-action="add-entry" data-vehicle="${v.id}">${ic('plus')}Nowy wpis</button><button class="btn" data-action="km-vehicle" data-id="${v.id}">${ic('gauge')}Aktualizuj przebieg</button><button class="btn" data-action="edit-vehicle" data-id="${v.id}">${ic('edit')}Edytuj</button><button class="btn" data-action="export-pdf" data-id="${v.id}">${ic('pdf')}PDF</button><button class="btn danger" data-action="del-vehicle" data-id="${v.id}">${ic('trash')}Usuń</button></div>
+      <div class="btn-row" style="margin-bottom:14px"><button class="btn primary" data-action="add-entry" data-vehicle="${v.id}">${ic('plus')}Nowy wpis</button><button class="btn" data-action="receipt" data-vehicle="${v.id}">${ic('camera')}Z paragonu</button><button class="btn" data-action="km-vehicle" data-id="${v.id}">${ic('gauge')}Aktualizuj przebieg</button><button class="btn" data-action="edit-vehicle" data-id="${v.id}">${ic('edit')}Edytuj</button><button class="btn" data-action="export-pdf" data-id="${v.id}">${ic('pdf')}PDF</button><button class="btn danger" data-action="del-vehicle" data-id="${v.id}">${ic('trash')}Usuń</button></div>
       <div class="spec">
         <div><small>Marka i model</small><b>${esc(vName(v))}</b></div><div><small>Rok produkcji</small><b>${esc(v.year)}</b></div>
         <div><small>Silnik</small><b>${esc(v.engine||'—')}</b></div><div><small>Pojemność / moc</small><b>${v.capacity?esc(v.capacity)+' cm³':'—'} / ${v.power?esc(v.power)+' KM':'—'}</b></div>
@@ -579,7 +580,7 @@ function historyComponent(root, fixedVehicle){
       ${adv(fSelect('sort','Sortowanie', [{value:'date_desc',label:'Najnowsze najpierw'},{value:'date_asc',label:'Najstarsze najpierw'},{value:'km_desc',label:'Przebieg malejąco'},{value:'cost_desc',label:'Najdroższe najpierw'}], f.sort))}
       <div class="field adv"><button class="btn" id="hfReset">${ic('x')}Wyczyść filtry</button></div>
     </div></div>
-    <div class="card-head mt"><div id="hSummary" class="muted"></div><span class="spacer"></span>${fixedVehicle?`<button class="btn sm" data-action="add-entry" data-vehicle="${fixedVehicle}">${ic('plus')}Nowy wpis</button>`:`<button class="btn sm primary" data-action="add-entry">${ic('plus')}Nowy wpis</button>`}</div>
+    <div class="card-head mt"><div id="hSummary" class="muted"></div><span class="spacer"></span><button class="btn sm" data-action="receipt" data-vehicle="${fixedVehicle||''}">${ic('camera')}Z paragonu</button>${fixedVehicle?`<button class="btn sm" data-action="add-entry" data-vehicle="${fixedVehicle}">${ic('plus')}Nowy wpis</button>`:`<button class="btn sm primary" data-action="add-entry">${ic('plus')}Nowy wpis</button>`}</div>
     <div class="elist" id="hList"></div>`;
   wireDates(root);
   const read = () => {
@@ -748,6 +749,7 @@ ROUTES.ustawienia = async (view) => {
     <div class="grid g2">
       <div class="card"><h2>${ic('sun')}Wygląd</h2><div class="seg"><label><input type="radio" name="th" value="dark" ${theme==='dark'?'checked':''}>${ic('moon')}Ciemny</label><label><input type="radio" name="th" value="light" ${theme==='light'?'checked':''}>${ic('sun')}Jasny</label></div></div>
       <div class="card"><h2>${ic('db')}Pamięć danych</h2><div id="stInfo" class="muted small">Sprawdzanie…</div></div>
+      <div class="card"><h2>${ic('chart')}Statystyki odwiedzin strony</h2>${stats.code() ? `<p class="small muted" style="margin-top:0">Włączone (GoatCounter: <b>${esc(stats.code())}</b>). Liczone są tylko wejścia i otwierane ekrany – bez ciasteczek i bez danych o pojazdach.</p><div class="btn-row"><a class="btn" href="https://${esc(stats.code())}.goatcounter.com" target="_blank" rel="noopener">${ic('chart')}Otwórz statystyki</a></div><label class="check mt"><input type="checkbox" id="noStats" ${stats.optedOut() ? 'checked' : ''}>Nie licz moich wejść na tym urządzeniu</label>` : `<p class="small muted" style="margin:0">Wyłączone. Aby włączyć, wpisz swój kod GoatCounter w pliku <b>js/config.js</b> w repozytorium na GitHubie (instrukcja jest w tym pliku).</p>`}</div>
       <div class="card"><h2>${ic('car')}Dane przykładowe</h2><p class="muted small" style="margin-top:0">Honda Accord 2006 2.0 benzyna + LPG oraz Renault Trafic 2004 2.5 dCi z przykładowymi wpisami i przypomnieniami.</p>
         <div class="btn-row">${hasSample ? `<button class="btn danger" id="rmSample">${ic('trash')}Usuń dane przykładowe</button>` : `<button class="btn" id="addSample">${ic('plus')}Wczytaj dane przykładowe</button>`}</div></div>
       <div class="card"><h2>${ic('alert')}Strefa niebezpieczna</h2><p class="muted small" style="margin-top:0">Usuwa wszystkie pojazdy, wpisy i przypomnienia. Przed usunięciem zostanie pobrana kopia zapasowa.</p><button class="btn danger" id="wipe">${ic('trash')}Usuń wszystkie dane</button></div>
@@ -768,6 +770,7 @@ ROUTES.ustawienia = async (view) => {
     if (!await confirmDialog('Zostaną usunięte <b>wszystkie dane</b> aplikacji. Najpierw zostanie pobrana kopia zapasowa.', {okText:'Usuń wszystko', danger:true, requireText:'USUŃ'})) return;
     await backup('przed-usunieciem'); await store.replaceAll({meta:[{key:'seeded', value:true}]}); await refresh(); toast('Wszystkie dane zostały usunięte.');
   };
+  $('#noStats')?.addEventListener('change', e => { stats.setOptOut(e.target.checked); toast(e.target.checked ? 'Twoje wejścia nie będą liczone na tym urządzeniu.' : 'Wejścia z tego urządzenia będą liczone.'); });
   try {
     const est = navigator.storage?.estimate ? await navigator.storage.estimate() : null;
     const pers = navigator.storage?.persisted ? await navigator.storage.persisted() : false;
@@ -780,11 +783,12 @@ function setTheme(t){ document.documentElement.dataset.theme = t; try { localSto
    FORMULARZE
    ========================================================= */
 /* ---------- Pojazd ---------- */
-function vehicleForm(v){
+function vehicleForm(v, {ocr=false} = {}){
   const isNew = !v; v = v || { fuel:'Benzyna' };
   let photo = v.photo || null;
   const m = openModal({ title: isNew ? 'Nowy pojazd' : `Edycja: ${esc(vName(v))}`, wide:true,
     body: `<form id="vf" class="form-grid" novalidate>
+      ${isNew ? `<div class="full ocr-box"><div class="grow"><b>${ic('camera')} Wypełnij ze zdjęcia dowodu rejestracyjnego</b><div class="hint">Zrób zdjęcie strony z danymi pojazdu (pola A, B, D.1, D.3, E, P.1–P.3). Tekst jest odczytywany na tym urządzeniu – zdjęcie nie jest nigdzie wysyłane ani zapisywane.</div></div><label class="btn primary">${ic('camera')}Zdjęcie dowodu<input type="file" accept="image/*" id="vOcrIn" class="vh"></label><div class="full" id="vOcrOut"></div></div>` : ''}
       <div class="form-sec">Podstawowe dane</div>
       ${fText('make','Marka', v.make, {req:true, ph:'np. Honda', list:'dlMakes'})}${fText('model','Model', v.model, {req:true, ph:'np. Accord'})}
       ${fText('year','Rok produkcji', v.year, {req:true, mode:'numeric', max:4, ph:'np. 2006'})}${fSelect('fuel','Rodzaj paliwa', FUELS.map(f => ({value:f,label:f})), v.fuel)}
@@ -805,6 +809,22 @@ function vehicleForm(v){
       wireDates(el);
       const lpgSync = () => { const w = $('#lpgWrap', el); if (w) w.style.display = /LPG/.test($('[name=fuel]', el).value) ? '' : 'none'; };
       $('[name=fuel]', el).addEventListener('change', lpgSync); lpgSync();
+      const ocrIn = $('#vOcrIn', el);
+      if (ocrIn) {
+        ocrIn.onchange = async () => { const f = ocrIn.files[0]; ocrIn.value = ''; if (!f) return;
+          const out = $('#vOcrOut', el);
+          try {
+            const text = await OCR.recognize(f, ocrProgress(out));
+            const r = OCR.parseRegistration(text); const form = $('#vf', el); const set = (n, val) => { if (val == null || val === '') return; const i = form.querySelector(`[name="${n}"]`); i.value = val; i.classList.add('ocr-filled'); };
+            set('make', niceName(r.make)); set('model', niceName(r.model)); set('year', r.year); set('plate', r.plate); set('vin', r.vin);
+            set('capacity', r.capacity); set('power', r.power); if (r.fuel && FUELS.includes(r.fuel)) set('fuel', r.fuel);
+            if (r.firstReg && !form.querySelector('[name=notes]').value) form.querySelector('[name=notes]').value = `Pierwsza rejestracja: ${fmtDate(r.firstReg)}${r.powerKw ? ` · moc z dowodu: ${r.powerKw} kW` : ''}`;
+            lpgSync(); m.dirty = true;
+            out.innerHTML = `<div class="notice ${r.found >= 4 ? 'ok-n' : ''}">${ic(r.found >= 4 ? 'check' : 'alert')}<div class="grow"><b>Odczytano ${r.found} z 8 pól.</b> Pola wypełnione automatycznie są podświetlone – sprawdź je i popraw, jeśli coś odczytano błędnie. ${r.found < 4 ? 'Spróbuj zrobić ostrzejsze zdjęcie, przy dobrym świetle, bez odblasków.' : ''}</div></div><details class="mt"><summary class="small muted">Pokaż odczytany tekst</summary><pre class="ocr-raw">${esc(text)}</pre></details>`;
+          } catch (err) { console.error(err); out.innerHTML = `<div class="notice">${ic('alert')}<div class="grow">${esc(err.message)}</div></div>`; }
+        };
+        if (ocr) ocrIn.click();
+      }
       const drawPhoto = () => { $('#vPhoto', el).innerHTML = photo ? attThumb({id:'p', type:'image/jpeg', data:photo}, true) : ''; };
       drawPhoto();
       $('#vPhoto', el).onclick = e => { if (e.target.closest('[data-rm]')) { photo = null; m.dirty = true; drawPhoto(); } };
@@ -854,6 +874,7 @@ function entryForm(e, preset={}){
   let atts = [...(e.attachments || [])];
   const mm = openModal({ title: isNew ? 'Nowy wpis serwisowy' : 'Edycja wpisu serwisowego', wide:true,
     body: `<form id="ef2" class="form-grid" novalidate>
+      ${isNew ? `<div class="full ocr-box"><div class="grow"><b>${ic('camera')} Masz paragon lub fakturę?</b><div class="hint">Zrób zdjęcie – aplikacja odczyta datę, pozycje i kwoty.</div></div><button type="button" class="btn" id="toReceipt">${ic('camera')}Z paragonu</button></div>` : ''}
       ${fSelect('vehicleId','Pojazd', vehicleOptions(false), e.vehicleId, {req:true})}${fSelect('category','Kategoria czynności', catOptions(false), e.category, {req:true})}
       ${fDate('date','Data wykonania', e.date, {req:true})}${fText('km','Przebieg w momencie wykonania [km]', e.km, {req:true, mode:'numeric', hint:'<span id="kmHint"></span>'})}
       ${fText('name','Wymieniona część / wykonana usługa', e.name, {req:true, full:true, ph:'np. Olej silnikowy 5W-30, 4,5 l', list:'dlNames'})}
@@ -875,6 +896,7 @@ function entryForm(e, preset={}){
     foot: `${!isNew ? `<button class="btn danger" id="eDel" style="margin-right:auto">${ic('trash')}Usuń</button>` : ''}<button class="btn" data-cancel>Anuluj</button><button class="btn primary" id="eSave">${ic('check')}Zapisz wpis</button>`,
     onMount(el){
       wireDates(el); const form = $('#ef2', el); const F = n => form.querySelector(`[name="${n}"]`);
+      $('#toReceipt', el)?.addEventListener('click', () => { const vid = F('vehicleId').value; mm.close(); receiptFlow(vid, true); });
       const calc = () => { const d = formData(form); const q = parseNum(d.qty) || 0, p = parseNum(d.partPrice) || 0, l = parseNum(d.labor) || 0;
         const pc = isNaN(q*p) ? 0 : q*p; $('#tVal', el).textContent = fmtPLN(pc + (isNaN(l)?0:l)); $('#tBreak', el).textContent = `części ${fmtPLN(pc)} + robocizna ${fmtPLN(isNaN(l)?0:l)}`; };
       const placeSync = () => { const ws = form.querySelector('[name=workshop]'); const isW = form.querySelector('[name=place]:checked').value === 'warsztat'; ws.disabled = !isW; ws.closest('.field').style.opacity = isW ? 1 : .5; };
@@ -1438,6 +1460,166 @@ function downloadImportTemplate(){
 }
 
 /* =========================================================
+   STATYSTYKI ODWIEDZIN (GoatCounter)
+   ========================================================= */
+const stats = (() => {
+  const code = () => (typeof APP_CONFIG !== 'undefined' && APP_CONFIG && String(APP_CONFIG.goatcounter || '').trim().toLowerCase().replace(/[^a-z0-9-]/g, '')) || '';
+  const optedOut = () => { try { return localStorage.getItem('mg-nostats') === '1'; } catch { return false; } };
+  const enabled = () => code() && location.protocol.startsWith('http') && !optedOut();
+  let pending = [];
+  return {
+    code, optedOut,
+    setOptOut(v){ try { v ? localStorage.setItem('mg-nostats', '1') : localStorage.removeItem('mg-nostats'); } catch {} },
+    init(){
+      if (!enabled()) return;
+      window.goatcounter = { no_onload: false };
+      const sc = document.createElement('script'); sc.async = true; sc.src = 'https://gc.zgo.at/count.js';
+      sc.dataset.goatcounter = `https://${code()}.goatcounter.com/count`;
+      sc.onload = () => { const q = pending; pending = []; q.forEach(n => this.view(n)); };
+      document.head.appendChild(sc);
+    },
+    view(name){
+      if (!enabled()) return;
+      if (!window.goatcounter?.count) { pending.push(name); return; }
+      try { window.goatcounter.count({ path: 'ekran-' + name, title: TITLES[name] || name, event: true }); } catch {}
+    },
+  };
+})();
+
+/* =========================================================
+   ODCZYT ZDJĘĆ: wspólne elementy
+   ========================================================= */
+const niceName = s => String(s || '').trim().split(/\s+/).map(w => w.length <= 3 && /^[A-Z0-9]+$/.test(w) ? w : w.charAt(0) + w.slice(1).toLowerCase()).join(' ');
+function ocrProgress(box){
+  const STAGES = { 'loading tesseract core':'Wczytywanie silnika odczytu…', 'initializing tesseract':'Uruchamianie…', 'loading language traineddata':'Wczytywanie języka polskiego…', 'initializing api':'Uruchamianie…', 'recognizing text':'Odczytywanie tekstu…', 'przygotowanie zdjęcia':'Przygotowanie zdjęcia…' };
+  box.innerHTML = `<div class="ocr-prog"><div class="bar"><i style="width:3%"></i></div><span>Przygotowanie… (za pierwszym razem pobierane jest ok. 7 MB – potem działa także offline)</span></div>`;
+  return m => { const t = STAGES[m.status]; if (!t) return; const pct = m.status === 'recognizing text' ? 40 + m.progress * 60 : Math.min(40, 5 + (m.progress || 0) * 35);
+    const bar = $('.ocr-prog i', box), lab = $('.ocr-prog span', box); if (bar) bar.style.width = Math.round(pct) + '%'; if (lab) lab.textContent = t; };
+}
+const BRANDS = ['Castrol','Mobil','Shell','Elf','Total','TotalEnergies','Liqui Moly','Motul','Valvoline','Orlen','Platinum','Lotos','Fuchs','Bosch','Filtron','MANN','Mann-Filter','Mahle','Knecht','Purflux','Hengst','UFI','Febi','Lemförder','Lemforder','TRW','ATE','Brembo','Ferodo','Textar','Jurid','Zimmermann','Sachs','Monroe','KYB','Bilstein','Valeo','LuK','Gates','Contitech','Dayco','SKF','INA','NGK','Denso','Champion','Beru','Varta','Exide','Bosch','Osram','Philips','Hella','Michelin','Continental','Goodyear','Dębica','Debica','Hankook','Pirelli','Bridgestone','Nokian','Kleber','Moje Auto','K2','Prestone','Delphi','Magneti Marelli','Meyle','Sidem','Moog','Ruville','Febest','Nissens','Behr','Walker','Bosal','Polmo'];
+const findBrand = name => { const n = ' ' + String(name).toLowerCase() + ' '; return BRANDS.find(b => n.includes(' ' + b.toLowerCase() + ' ') || n.includes(' ' + b.toLowerCase())) || ''; };
+
+/* ---------- wpis serwisowy z paragonu ---------- */
+function receiptFlow(vehicleId, openPicker){
+  if (!state.vehicles.length) { toast('Najpierw dodaj pojazd.', 'warn'); return; }
+  const vid0 = getV(vehicleId) ? vehicleId : (hist.vehicle && getV(hist.vehicle) ? hist.vehicle : state.vehicles[0].id);
+  let photoFile = null, parsed = null, items = [];
+  const m = openModal({ title:'Wpis serwisowy z paragonu', wide:true, guard:true,
+    body:`<div id="rcStep1" class="form-grid">
+        ${fSelect('rcVehicle','Którego samochodu dotyczy paragon?', vehicleOptions(false), vid0, {req:true, full:true})}
+        <div class="full"><label class="upl big-upl">${ic('camera')}<span><b>Zrób zdjęcie paragonu lub faktury</b><br><span class="small muted">albo wybierz zdjęcie z galerii</span></span><input type="file" accept="image/*" id="rcIn"></label>
+        <div class="hint mt">Wskazówki: połóż paragon płasko, fotografuj z góry przy dobrym świetle, cały paragon w kadrze. Odczyt odbywa się na tym urządzeniu.</div></div>
+        <div class="full" id="rcProg"></div>
+      </div><div id="rcStep2"></div>`,
+    foot:`<button class="btn" data-cancel>Anuluj</button><button class="btn primary" id="rcSave" disabled>${ic('check')}Zapisz w historii</button>`,
+    onMount(el){
+      const input = $('#rcIn', el);
+      input.onchange = async () => { const f = input.files[0]; input.value = ''; if (!f) return;
+        photoFile = f; m.dirty = true;
+        try {
+          const text = await OCR.recognize(f, ocrProgress($('#rcProg', el)));
+          parsed = OCR.parseReceipt(text);
+          $('#rcProg', el).innerHTML = '';
+          renderReview(el, text);
+        } catch (err) { console.error(err); $('#rcProg', el).innerHTML = `<div class="notice">${ic('alert')}<div class="grow">${esc(err.message)}</div></div>`; }
+      };
+      if (openPicker) input.click();
+    }});
+
+  function renderReview(el, text){
+    const v = getV($('[name=rcVehicle]', el).value);
+    const p = parsed;
+    const shopIsWorkshop = /serwis|warsztat|mechani|wulkaniz|auto-?serwis|stacja kontroli|diagnost/i.test(p.shop);
+    items = (p.items.length ? p.items : [{ name: '', qty: 1, unit: p.total || 0, value: p.total || 0 }]).map(it => ({ inc: true, name: it.name, qty: it.qty || 1, unit: round2(it.unit ?? it.value ?? 0), category: guessCategory('', it.name), manufacturer: findBrand(it.name), labor: false }));
+    const found = [p.date && 'data', p.total != null && 'suma', p.items.length && `${p.items.length} ${plural(p.items.length,'pozycja','pozycje','pozycji')}`, p.shop && 'sprzedawca'].filter(Boolean);
+    $('#rcStep2', el).innerHTML = `
+      <div class="notice ${found.length >= 3 ? 'ok-n' : ''} mt">${ic(found.length >= 3 ? 'check' : 'alert')}<div class="grow"><b>Odczytano: ${found.join(', ') || 'niewiele danych'}.</b> Sprawdź i popraw wszystko poniżej – nic nie zostanie zapisane, dopóki nie klikniesz „Zapisz w historii”.</div></div>
+      <div class="rc-photo mt"><img src="${URL.createObjectURL(photoFile)}" alt="Paragon"></div>
+      <form id="rcForm" class="form-grid mt" novalidate>
+        ${fDate('date','Data', p.date || todayISO(), {req:true})}${fText('km','Przebieg [km]', v.km, {req:true, mode:'numeric', hint:`Aktualny przebieg: ${fmtKm(v.km)} – na paragonie go nie ma, popraw jeśli trzeba.`})}
+        ${fText('shop','Sprzedawca / warsztat', p.shop, {})}
+        <div class="field"><span class="lbl">Gdzie wykonano?</span><div class="seg"><label><input type="radio" name="place" value="garaz" ${!shopIsWorkshop?'checked':''}>${ic('home')}Własny garaż</label><label><input type="radio" name="place" value="warsztat" ${shopIsWorkshop?'checked':''}>${ic('wrench')}Warsztat</label></div></div>
+        <div class="field full"><span class="lbl">Jak zapisać?</span><div class="seg"><label><input type="radio" name="mode" value="items" ${items.length > 1 ? 'checked' : ''}>Osobny wpis dla każdej pozycji</label><label><input type="radio" name="mode" value="one" ${items.length <= 1 ? 'checked' : ''}>Jeden wpis (cały paragon)</label></div></div>
+        <div class="full"><div class="lbl small muted" style="margin-bottom:6px">Pozycje z paragonu – kolejno: nazwa, ilość, cena za szt. [zł], kategoria, producent. Popraw wszystko, co odczytano błędnie.</div><div id="rcItems"></div>
+          <button type="button" class="btn sm mt" id="rcAdd">${ic('plus')}Dodaj pozycję</button></div>
+        <div class="full" id="rcOne"></div>
+        <div class="full total-box"><span class="small" id="rcCheck"></span><b id="rcTotal"></b></div>
+        ${fArea('description','Opis dodatkowy', [p.shop && `Paragon: ${p.shop}`, p.nip && `NIP: ${p.nip}`].filter(Boolean).join(' · '))}
+        <label class="check full"><input type="checkbox" name="attach" checked>Dołącz zdjęcie paragonu do wpisu (jako dokument)</label>
+      </form>
+      <details class="mt"><summary class="small muted">Pokaż odczytany tekst paragonu</summary><pre class="ocr-raw">${esc(text)}</pre></details>`;
+    wireDates(el);
+    const form = $('#rcForm', el);
+    const catSel = (val, attrs) => `<select ${attrs}>${CATEGORIES.map(c => `<option value="${c.id}" ${c.id===val?'selected':''}>${esc(c.name)}</option>`).join('')}</select>`;
+    const drawItems = () => {
+      $('#rcItems', el).innerHTML = items.map((it, k) => `<div class="rc-item ${it.inc ? '' : 'off'}" data-k="${k}">
+        <label class="check rc-inc" title="Uwzględnij"><input type="checkbox" data-f="inc" ${it.inc?'checked':''}></label>
+        <input class="input rc-name" data-f="name" value="${esc(it.name)}" placeholder="Nazwa części / usługi">
+        <input class="input rc-qty" data-f="qty" value="${numStr(it.qty)}" inputmode="decimal" aria-label="Ilość" placeholder="Ilość" title="Ilość">
+        <input class="input rc-unit" data-f="unit" value="${numStr(it.unit)}" inputmode="decimal" aria-label="Cena za szt." placeholder="Cena/szt." title="Cena za szt. [zł]">
+        ${catSel(it.category, 'data-f="category" class="input rc-cat"')}
+        <input class="input rc-man" data-f="manufacturer" value="${esc(it.manufacturer)}" placeholder="Producent">
+        <label class="check rc-lab" title="To usługa (robocizna)"><input type="checkbox" data-f="labor" ${it.labor?'checked':''}><span class="small">usługa</span></label>
+        <button type="button" class="btn icon sm ghost rc-del" data-del="${k}" aria-label="Usuń pozycję">${ic('trash')}</button></div>`).join('') || '<div class="muted small">Brak pozycji – dodaj ręcznie.</div>';
+    };
+    const oneHTML = () => { const inc = items.filter(i => i.inc); const first = inc[0] || {};
+      return `<div class="form-grid">${fText('oneName','Nazwa wpisu', inc.length > 1 ? `${first.name} + ${inc.length - 1} ${plural(inc.length - 1,'pozycja','pozycje','pozycji')}` : (first.name || ''), {req:true})}${fSelect('oneCat','Kategoria', catOptions(false), first.category || 'inne')}</div>`; };
+    const calc = () => {
+      const inc = items.filter(i => i.inc); const sumAll = round2(sum(inc, i => (parseNum(numStr(i.qty)) || 0) * (parseNum(numStr(i.unit)) || 0)));
+      $('#rcTotal', el).textContent = fmtPLN(sumAll);
+      const diff = p.total != null ? round2(p.total - sumAll) : null;
+      $('#rcCheck', el).innerHTML = p.total == null ? 'Suma pozycji' : Math.abs(diff) < 0.01 ? `${ic('check','sm-ic')} Zgodne z sumą na paragonie (${fmtPLN(p.total)})` : `<span style="color:var(--warn)">${ic('alert','sm-ic')} Suma na paragonie: ${fmtPLN(p.total)} (różnica ${fmtPLN(diff)}) – sprawdź pozycje</span>`;
+      $('#rcSave', el).disabled = !inc.length;
+    };
+    const modeSync = () => { const one = form.querySelector('[name=mode]:checked').value === 'one'; $('#rcOne', el).innerHTML = one ? oneHTML() : ''; };
+    drawItems(); modeSync(); calc();
+    $('#rcItems', el).addEventListener('input', e => { const row = e.target.closest('.rc-item'); if (!row) return; const it = items[+row.dataset.k]; const f = e.target.dataset.f;
+      if (f === 'inc' || f === 'labor') it[f] = e.target.checked; else if (f === 'qty' || f === 'unit') it[f] = e.target.value; else it[f] = e.target.value;
+      if (f === 'name' && !it._catTouched) { it.category = guessCategory('', it.name); const cs = row.querySelector('[data-f=category]'); cs.value = it.category; if (!it._manTouched) { it.manufacturer = findBrand(it.name); row.querySelector('[data-f=manufacturer]').value = it.manufacturer; } }
+      if (f === 'category') it._catTouched = true; if (f === 'manufacturer') it._manTouched = true;
+      row.classList.toggle('off', !it.inc); calc(); });
+    $('#rcItems', el).addEventListener('change', e => { const row = e.target.closest('.rc-item'); if (row && e.target.dataset.f === 'category') { items[+row.dataset.k].category = e.target.value; items[+row.dataset.k]._catTouched = true; } });
+    $('#rcItems', el).addEventListener('click', e => { const d = e.target.closest('[data-del]'); if (d) { items.splice(+d.dataset.del, 1); drawItems(); calc(); } });
+    $('#rcAdd', el).onclick = () => { items.push({ inc:true, name:'', qty:1, unit:0, category:'inne', manufacturer:'', labor:false }); drawItems(); calc(); $$('.rc-name', el).pop().focus(); };
+    form.querySelectorAll('[name=mode]').forEach(r => r.addEventListener('change', modeSync));
+    $('[name=rcVehicle]', el).onchange = () => { const nv = getV($('[name=rcVehicle]', el).value); form.querySelector('[name=km]').value = nv.km; };
+    $('#rcSave', el).onclick = () => save(el);
+  }
+
+  async function save(el){
+    const form = $('#rcForm', el); const d = formData(form); const errs = {};
+    const v = getV($('[name=rcVehicle]', el).value);
+    const date = parseDatePL(d.date); if (!date) errs.date = 'Podaj poprawną datę DD.MM.RRRR.'; else if (date > todayISO()) errs.date = 'Data nie może być z przyszłości.';
+    const km = parseNum(d.km); if (km == null || isNaN(km) || km < 0) errs.km = 'Podaj przebieg.';
+    const inc = items.filter(i => i.inc).map(i => ({ ...i, qty: parseNum(numStr(i.qty)), unit: parseNum(numStr(i.unit)) }));
+    const bad = inc.find(i => !String(i.name).trim() || !(i.qty > 0) || i.unit == null || isNaN(i.unit) || i.unit < 0);
+    const one = d.mode === 'one';
+    if (one && !d.oneName) errs.oneName = 'Podaj nazwę wpisu.';
+    if (!showErrors(form, errs)) return;
+    if (!one && bad) { toast('Uzupełnij nazwę, ilość i cenę w każdej zaznaczonej pozycji.', 'err'); return; }
+    if (one && inc.some(i => i.qty == null || isNaN(i.qty) || i.unit == null || isNaN(i.unit))) { toast('Popraw ilości i ceny w pozycjach.', 'err'); return; }
+    const now = new Date().toISOString(); const batch = 'rc-' + uid();
+    let att = null; if (d.attach === 'on' && photoFile) { try { att = await fileToAttachment(photoFile, 'invoice'); att.name = `Paragon ${fmtDate(date)}.jpg`; } catch (err) { toast(err.message, 'warn'); } }
+    const base = { vehicleId: v.id, date, km: Math.round(km), place: d.place, workshop: d.place === 'warsztat' ? d.shop : '', description: d.description, receiptBatch: batch, createdAt: now, updatedAt: now };
+    let ents;
+    if (one) {
+      const parts = round2(sum(inc.filter(i => !i.labor), i => i.qty * i.unit)), labor = round2(sum(inc.filter(i => i.labor), i => i.qty * i.unit));
+      const listTxt = inc.map(i => `• ${i.name} – ${numStr(i.qty)} × ${fmtPLN(i.unit)}`).join('\n');
+      ents = [{ ...base, id: uid(), name: d.oneName, category: d.oneCat, manufacturer: inc.length === 1 ? inc[0].manufacturer : '', partNo: '', qty: 1, partPrice: parts, labor, description: [d.description, inc.length > 1 ? listTxt : ''].filter(Boolean).join('\n'), attachments: att ? [att] : [] }];
+    } else {
+      ents = inc.map((i, k) => ({ ...base, id: uid() + k, name: i.name.trim(), category: i.category, manufacturer: i.manufacturer, partNo: '', qty: i.labor ? 1 : round2(i.qty), partPrice: i.labor ? 0 : round2(i.unit), labor: i.labor ? round2(i.qty * i.unit) : 0, attachments: att && k === 0 ? [att] : [] }));
+    }
+    ents.forEach(e => { e.partsCost = partsCost(e); e.total = entryTotal(e); });
+    try {
+      await store.putMany('entries', ents);
+      if (Math.round(km) > (+v.km || 0)) await store.put('vehicles', {...v, km: Math.round(km), kmDate: date, updatedAt: now});
+      m.dirty = false; m.close(); hist.vehicle = ''; await refresh();
+      toast(`Dodano ${ents.length} ${plural(ents.length,'wpis','wpisy','wpisów')} z paragonu (${fmtPLN(sum(ents, entryTotal))}).`, 'ok', { label:'Cofnij', fn: async () => { await store.delMany('entries', ents.map(e => e.id)); await refresh(); toast('Usunięto wpisy z paragonu.'); } });
+    } catch (err) { toast('Nie udało się zapisać: ' + err.message, 'err'); }
+  }
+}
+
+/* =========================================================
    DANE PRZYKŁADOWE
    ========================================================= */
 function sampleDocs(vid){
@@ -1519,6 +1701,8 @@ document.addEventListener('click', async ev => {
   const {action, id, vehicle, cat, name} = b.dataset;
   switch (action) {
     case 'add-vehicle': return vehicleForm();
+    case 'add-vehicle-ocr': return vehicleForm(null, {ocr:true});
+    case 'receipt': return receiptFlow(vehicle || (location.hash.startsWith('#/pojazd/') ? location.hash.split('/')[2] : ''), true);
     case 'edit-vehicle': return vehicleForm(getV(id));
     case 'open-vehicle': location.hash = '#/pojazd/' + id; return;
     case 'km-vehicle': return kmDialog(getV(id));
@@ -1558,6 +1742,7 @@ async function init(){
   $('#addEntryTop').innerHTML = ic('plus') + 'Nowy wpis'; $('#addEntryTop').onclick = () => entryForm();
   $('#setBtn').innerHTML = ic('settings'); $('#fab').innerHTML = ic('plus'); $('#fab').onclick = () => entryForm();
   $$('[data-logo]').forEach(i => i.src = LOGO_DATA);
+  stats.init();
   if ('serviceWorker' in navigator && location.protocol.startsWith('http')) navigator.serviceWorker.register('sw.js').catch(err => console.warn('SW:', err));
   chartDefaults();
   try { db = await openDB(); } catch (err) { $('#view').innerHTML = `<div class="card empty">${ic('alert')}<h3>Nie można otworzyć bazy danych</h3><p>${esc(err.message)}</p><p class="muted">Upewnij się, że przeglądarka nie działa w trybie prywatnym z blokadą pamięci.</p></div>`; return; }

@@ -1,9 +1,9 @@
 /* Service worker – MÓJ GARAŻ: działanie offline po pierwszym otwarciu.
    Przy każdej zmianie plików zwiększ VERSION, aby telefony pobrały nową wersję. */
-const VERSION = 'moj-garaz-v1.3.0';
+const VERSION = 'moj-garaz-v1.4.0';
 const FILES = [
   './', './index.html', './manifest.webmanifest', './css/style.css',
-  './js/app.js', './js/fonts.js', './js/logo.js',
+  './js/app.js', './js/fonts.js', './js/logo.js', './js/config.js', './js/ocr.js',
   './js/vendor/chart.umd.min.js', './js/vendor/jspdf.umd.min.js', './js/vendor/jspdf.plugin.autotable.min.js',
   './js/vendor/html2canvas.min.js', './js/vendor/xlsx.full.min.js',
   './icons/icon-32.png', './icons/icon-180.png', './icons/icon-192.png', './icons/icon-512.png', './icons/icon-maskable-512.png',
